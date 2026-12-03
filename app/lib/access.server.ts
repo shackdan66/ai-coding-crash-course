@@ -166,3 +166,48 @@ export async function requireInstructorOrAdmin(request: Request) {
 
   return { userId, user, isAdmin: user.role === UserRole.Admin };
 }
+
+/**
+ * Throws unless the user may manage the course named in the URL: they are an
+ * instructor who owns it, or an admin. Returns the course.
+ */
+export async function requireCourseManager(
+  request: Request,
+  courseIdParam: string
+) {
+  const userId = await getCurrentUserId(request);
+
+  if (!userId) {
+    throw data("Select a user from the DevUI panel to manage courses.", {
+      status: 401,
+    });
+  }
+
+  const user = getUserById(userId);
+
+  if (
+    !user ||
+    (user.role !== UserRole.Instructor && user.role !== UserRole.Admin)
+  ) {
+    throw data("Only instructors and admins can access this page.", {
+      status: 403,
+    });
+  }
+
+  const courseId = parseInt(courseIdParam, 10);
+  if (isNaN(courseId)) {
+    throw data("Invalid course ID.", { status: 400 });
+  }
+
+  const course = getCourseById(courseId);
+
+  if (!course) {
+    throw data("Course not found.", { status: 404 });
+  }
+
+  if (course.instructorId !== userId && user.role !== UserRole.Admin) {
+    throw data("You can only edit your own courses.", { status: 403 });
+  }
+
+  return course;
+}

@@ -12,7 +12,7 @@ vi.mock("~/db", () => ({
 }));
 
 // Import after mock so the module picks up our test db
-import { getAnalyticsSummary } from "./analyticsService";
+import { getAnalyticsSummary, getCourseAnalytics } from "./analyticsService";
 
 let nextId = 0;
 
@@ -336,5 +336,133 @@ describe("analyticsService", () => {
     expect(JSON.stringify(getAnalyticsSummary(null))).not.toContain(
       base.user.name
     );
+  });
+
+  describe("course details", () => {
+    const { InProgress, NotStarted } = schema.LessonProgressStatus;
+
+    function lessonRows(courseId = base.course.id) {
+      return getCourseAnalytics(courseId)!.lessons;
+    }
+
+    it("returns nothing for a course that does not exist", () => {
+      expect(getCourseAnalytics(9999)).toBeNull();
+    });
+
+    it("gives the same progress numbers as the summary", () => {
+      const lessons = createLessons(base.course.id, 2);
+      enroll(base.user.id, base.course.id);
+      enroll(createUser().id, base.course.id);
+      for (const lesson of lessons) setProgress(base.user.id, lesson.id);
+
+      expect(getCourseAnalytics(base.course.id)).toMatchObject({
+        title: "Test Course",
+        status: "published",
+        studentCount: 2,
+        finishedCount: 1,
+        finishedPercent: 50,
+        averageProgress: 50,
+      });
+      expect(getCourseAnalytics(base.course.id)).toMatchObject(firstCourse());
+    });
+
+    it("lists lessons by module position, then lesson position", () => {
+      const add = (title: string, position: number) =>
+        testDb
+          .insert(schema.modules)
+          .values({ courseId: base.course.id, title, position })
+          .returning()
+          .get();
+      const addLesson = (moduleId: number, title: string, position: number) =>
+        testDb
+          .insert(schema.lessons)
+          .values({ moduleId, title, position })
+          .run();
+      const last = add("Last", 2);
+      const first = add("First", 1);
+      addLesson(last.id, "D", 2);
+      addLesson(last.id, "C", 1);
+      addLesson(first.id, "B", 2);
+      addLesson(first.id, "A", 1);
+
+      expect(lessonRows().map((l) => [l.moduleTitle, l.title])).toEqual([
+        ["First", "A"],
+        ["First", "B"],
+        ["Last", "C"],
+        ["Last", "D"],
+      ]);
+    });
+
+    it("counts who opened and who completed each lesson", () => {
+      const [one, two, three] = createLessons(base.course.id, 3);
+      const friend = createUser();
+      enroll(base.user.id, base.course.id);
+      enroll(friend.id, base.course.id);
+      setProgress(base.user.id, one.id);
+      setProgress(friend.id, one.id, InProgress);
+      setProgress(base.user.id, two.id, InProgress);
+      setProgress(base.user.id, three.id, NotStarted);
+
+      expect(lessonRows()).toMatchObject([
+        { openedCount: 2, openedPercent: 100, completedCount: 1, completedPercent: 50 },
+        { openedCount: 1, openedPercent: 50, completedCount: 0, completedPercent: 0 },
+        { openedCount: 0, openedPercent: 0, completedCount: 0, completedPercent: 0 },
+      ]);
+    });
+
+    it("counts each student once when rows are duplicated", () => {
+      const [lesson] = createLessons(base.course.id, 1);
+      enroll(base.user.id, base.course.id);
+      enroll(base.user.id, base.course.id);
+      setProgress(base.user.id, lesson.id, InProgress);
+      setProgress(base.user.id, lesson.id);
+      setProgress(base.user.id, lesson.id);
+
+      expect(lessonRows()).toMatchObject([
+        { openedCount: 1, completedCount: 1, completedPercent: 100 },
+      ]);
+    });
+
+    it("ignores the owner and people who aren't enrolled in this course", () => {
+      const [lesson] = createLessons(base.course.id, 1);
+      const elsewhere = createUser();
+      enroll(base.user.id, base.course.id);
+      enroll(base.instructor.id, base.course.id);
+      enroll(elsewhere.id, createCourse("Second").id);
+      setProgress(base.instructor.id, lesson.id);
+      setProgress(elsewhere.id, lesson.id);
+
+      expect(lessonRows()).toMatchObject([
+        { openedCount: 0, completedCount: 0 },
+      ]);
+    });
+
+    it("has no lesson percentages when there are no students", () => {
+      createLessons(base.course.id, 1);
+
+      expect(lessonRows()).toMatchObject([
+        { openedCount: 0, openedPercent: null, completedPercent: null },
+      ]);
+    });
+
+    it("has no lessons and no progress values when the course is empty", () => {
+      enroll(base.user.id, base.course.id);
+
+      expect(getCourseAnalytics(base.course.id)).toMatchObject({
+        studentCount: 1,
+        finishedPercent: null,
+        averageProgress: null,
+        lessons: [],
+      });
+    });
+
+    it("does not expose student names", () => {
+      createLessons(base.course.id, 1);
+      enroll(base.user.id, base.course.id);
+
+      expect(JSON.stringify(getCourseAnalytics(base.course.id))).not.toContain(
+        base.user.name
+      );
+    });
   });
 });

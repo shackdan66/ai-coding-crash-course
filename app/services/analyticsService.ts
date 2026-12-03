@@ -1,4 +1,4 @@
-import { and, countDistinct, eq, exists, inArray, ne, or } from "drizzle-orm";
+import { and, asc, countDistinct, eq, exists, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
   CourseStatus,
@@ -42,6 +42,107 @@ export function getAnalyticsSummary(instructorId: number | null) {
     totalStudents: new Set(students.map((s) => s.userId)).size,
     courses: summaries,
   };
+}
+
+/**
+ * One course's progress, with every lesson in course order. Returns null when
+ * the course does not exist.
+ */
+export function getCourseAnalytics(courseId: number) {
+  const course = db
+    .select({ id: courses.id, title: courses.title, status: courses.status })
+    .from(courses)
+    .where(eq(courses.id, courseId))
+    .get();
+
+  if (!course) return null;
+
+  const courseLessons = getLessons(courseId);
+  const progress = summarizeProgress(
+    getStudents([courseId]),
+    courseLessons.length
+  );
+  const counts = getLessonProgressCounts(courseId);
+
+  return {
+    ...course,
+    ...progress,
+    lessons: courseLessons.map((lesson) => {
+      const { openedCount, completedCount } = counts.get(lesson.id) ?? {
+        openedCount: 0,
+        completedCount: 0,
+      };
+      const percentOfStudents = (part: number) =>
+        progress.studentCount === 0
+          ? null
+          : toPercent(part, progress.studentCount);
+
+      return {
+        ...lesson,
+        openedCount,
+        openedPercent: percentOfStudents(openedCount),
+        completedCount,
+        completedPercent: percentOfStudents(completedCount),
+      };
+    }),
+  };
+}
+
+/** A course's lessons, by module position and then lesson position. */
+function getLessons(courseId: number) {
+  return db
+    .select({
+      id: lessons.id,
+      title: lessons.title,
+      moduleTitle: modules.title,
+    })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(modules.courseId, courseId))
+    .orderBy(
+      asc(modules.position),
+      asc(modules.id),
+      asc(lessons.position),
+      asc(lessons.id)
+    )
+    .all();
+}
+
+/**
+ * How many students opened and completed each lesson, each counted once.
+ * Opened means in progress or completed.
+ */
+function getLessonProgressCounts(courseId: number) {
+  const rows = db
+    .select({
+      lessonId: lessonProgress.lessonId,
+      openedCount: countDistinct(lessonProgress.userId),
+      completedCount: countDistinct(
+        sql`case when ${lessonProgress.status} = ${LessonProgressStatus.Completed} then ${lessonProgress.userId} end`
+      ),
+    })
+    .from(lessonProgress)
+    .innerJoin(lessons, eq(lessonProgress.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .innerJoin(courses, eq(modules.courseId, courses.id))
+    .innerJoin(
+      enrollments,
+      and(
+        eq(enrollments.courseId, courses.id),
+        eq(enrollments.userId, lessonProgress.userId)
+      )
+    )
+    .where(
+      and(
+        eq(courses.id, courseId),
+        ne(lessonProgress.userId, courses.instructorId),
+        ne(lessonProgress.status, LessonProgressStatus.NotStarted)
+      )
+    )
+    .groupBy(lessonProgress.lessonId)
+    .all();
+
+  return new Map(rows.map((row) => [row.lessonId, row]));
 }
 
 /**

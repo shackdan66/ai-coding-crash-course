@@ -1,0 +1,244 @@
+import { Link, data, isRouteErrorResponse } from "react-router";
+import type { Route } from "./+types/instructor.$courseId.analytics";
+import { requireCourseManager } from "~/lib/access.server";
+import { getCourseAnalytics } from "~/services/analyticsService";
+import { CourseStatusBadge } from "~/components/course-status-badge";
+import { Button } from "~/components/ui/button";
+import { Card, CardContent } from "~/components/ui/card";
+import { Skeleton } from "~/components/ui/skeleton";
+import { AlertTriangle, BookOpen } from "lucide-react";
+
+export function meta({ loaderData }: Route.MetaArgs) {
+  const title = loaderData?.course?.title ?? "Course";
+  return [{ title: `Analytics: ${title} — Cadence` }];
+}
+
+export async function loader({ params, request }: Route.LoaderArgs) {
+  const { id } = await requireCourseManager(request, params.courseId);
+  const course = getCourseAnalytics(id);
+
+  if (!course) {
+    throw data("Course not found.", { status: 404 });
+  }
+
+  return { course };
+}
+
+function StatCard({
+  label,
+  value,
+  note,
+}: {
+  label: string;
+  value: string | number;
+  note?: string;
+}) {
+  return (
+    <Card>
+      <CardContent>
+        <p className="text-sm text-muted-foreground">{label}</p>
+        <p className="mt-1 text-3xl font-bold tabular-nums">{value}</p>
+        {note && <p className="mt-1 text-sm text-muted-foreground">{note}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+function LessonCount({
+  count,
+  percent,
+  total,
+}: {
+  count: number;
+  percent: number | null;
+  total: number;
+}) {
+  if (percent === null) return <>—</>;
+
+  return (
+    <div className="min-w-32">
+      <div className="tabular-nums">
+        {percent}%{" "}
+        <span className="text-sm text-muted-foreground">
+          ({count} of {total})
+        </span>
+      </div>
+      <div className="mt-1 h-1.5 rounded-full bg-muted" aria-hidden="true">
+        <div
+          className="h-1.5 rounded-full bg-primary"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
+  const { course } = loaderData;
+  const students = `${course.studentCount} ${course.studentCount === 1 ? "student" : "students"}`;
+
+  return (
+    <div className="mx-auto max-w-7xl p-6 lg:p-8">
+      <nav className="mb-6 text-sm text-muted-foreground">
+        <Link to="/instructor/analytics" className="hover:text-foreground">
+          Analytics
+        </Link>
+        <span className="mx-2">/</span>
+        <span className="text-foreground">{course.title}</span>
+      </nav>
+
+      <div className="mb-6 flex flex-wrap items-center gap-3">
+        <h1 className="text-3xl font-bold">{course.title}</h1>
+        <CourseStatusBadge status={course.status} />
+        <Link to={`/instructor/${course.id}`} className="ml-auto">
+          <Button variant="outline">Edit Course</Button>
+        </Link>
+      </div>
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <StatCard
+          label="Students"
+          value={course.studentCount === 0 ? "—" : course.studentCount}
+          note={course.studentCount === 0 ? "No students yet" : undefined}
+        />
+        <StatCard
+          label="Finished"
+          value={
+            course.finishedPercent === null ? "—" : `${course.finishedPercent}%`
+          }
+          note={
+            course.finishedPercent === null
+              ? undefined
+              : `${course.finishedCount} of ${students}`
+          }
+        />
+        <StatCard
+          label="Average progress"
+          value={
+            course.averageProgress === null ? "—" : `${course.averageProgress}%`
+          }
+          note={course.averageProgress === null ? undefined : `Across ${students}`}
+        />
+      </div>
+
+      <h2 className="mb-3 text-xl font-semibold">Lessons</h2>
+
+      {course.lessons.length === 0 ? (
+        <Card>
+          <CardContent className="py-12 text-center">
+            <BookOpen className="mx-auto mb-4 size-12 text-muted-foreground" />
+            <p className="font-medium">No lessons yet</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Add lessons to this course to see how students get through them.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="py-0">
+          <CardContent className="overflow-x-auto px-0">
+            <table className="w-full text-left">
+              <thead className="border-b text-sm text-muted-foreground">
+                <tr>
+                  <th scope="col" className="px-4 py-3 font-medium">
+                    Lesson
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-medium">
+                    Opened
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-medium">
+                    Completed
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {course.lessons.map((lesson, index) => (
+                  <tr key={lesson.id} className="border-b last:border-0">
+                    <td className="px-4 py-3">
+                      <div className="font-medium">
+                        {index + 1}. {lesson.title}
+                      </div>
+                      <div className="text-sm text-muted-foreground">
+                        {lesson.moduleTitle}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <LessonCount
+                        count={lesson.openedCount}
+                        percent={lesson.openedPercent}
+                        total={course.studentCount}
+                      />
+                    </td>
+                    <td className="px-4 py-3">
+                      <LessonCount
+                        count={lesson.completedCount}
+                        percent={lesson.completedPercent}
+                        total={course.studentCount}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+export function HydrateFallback() {
+  return (
+    <div className="mx-auto max-w-7xl p-6 lg:p-8">
+      <Skeleton className="mb-6 h-4 w-56" />
+      <Skeleton className="mb-6 h-9 w-80" />
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-32 w-full" />
+      </div>
+      <Skeleton className="h-96 w-full" />
+    </div>
+  );
+}
+
+export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  let title = "Something went wrong";
+  let message = "An unexpected error occurred while loading course analytics.";
+
+  // Same wording as the course editor's errors.
+  if (isRouteErrorResponse(error)) {
+    if (error.status === 404) {
+      title = "Course not found";
+      message =
+        "The course you're looking for doesn't exist or may have been removed.";
+    } else if (error.status === 401) {
+      title = "Sign in required";
+      message =
+        typeof error.data === "string"
+          ? error.data
+          : "Please select a user from the DevUI panel.";
+    } else if (error.status === 403) {
+      title = "Access denied";
+      message =
+        typeof error.data === "string"
+          ? error.data
+          : "You don't have permission to edit this course.";
+    } else {
+      title = `Error ${error.status}`;
+      message = typeof error.data === "string" ? error.data : error.statusText;
+    }
+  }
+
+  return (
+    <div className="flex min-h-[50vh] items-center justify-center p-6">
+      <div className="text-center">
+        <AlertTriangle className="mx-auto mb-4 size-12 text-muted-foreground" />
+        <h1 className="mb-2 text-2xl font-bold">{title}</h1>
+        <p className="mb-6 text-muted-foreground">{message}</p>
+        <Link to="/instructor/analytics">
+          <Button>Analytics</Button>
+        </Link>
+      </div>
+    </div>
+  );
+}

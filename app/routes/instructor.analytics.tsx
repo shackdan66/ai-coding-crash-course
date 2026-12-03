@@ -2,12 +2,11 @@ import { Link, isRouteErrorResponse } from "react-router";
 import type { Route } from "./+types/instructor.analytics";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
 import { getAnalyticsSummary } from "~/services/analyticsService";
-import { CourseStatus } from "~/db/schema";
+import { CourseStatusBadge } from "~/components/course-status-badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { AlertTriangle, BarChart3 } from "lucide-react";
-import { cn } from "~/lib/utils";
 
 export function meta() {
   return [{ title: "Analytics — Cadence" }];
@@ -20,40 +19,6 @@ export async function loader({ request }: Route.LoaderArgs) {
   return { ...getAnalyticsSummary(isAdmin ? null : userId), isAdmin };
 }
 
-const statusStyles: Record<CourseStatus, { label: string; className: string }> =
-  {
-    [CourseStatus.Published]: {
-      label: "Published",
-      className:
-        "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400",
-    },
-    [CourseStatus.Draft]: {
-      label: "Draft",
-      className:
-        "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400",
-    },
-    [CourseStatus.Archived]: {
-      label: "Archived",
-      className:
-        "bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400",
-    },
-  };
-
-function StatusBadge({ status }: { status: CourseStatus }) {
-  const { label, className } = statusStyles[status];
-
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
-        className
-      )}
-    >
-      {label}
-    </span>
-  );
-}
-
 type CourseSummary = Awaited<ReturnType<typeof loader>>["courses"][number];
 
 function CourseRow({ course }: { course: CourseSummary }) {
@@ -61,8 +26,13 @@ function CourseRow({ course }: { course: CourseSummary }) {
     <tr className="border-b last:border-0">
       <td className="px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">{course.title}</span>
-          <StatusBadge status={course.status} />
+          <Link
+            to={`/instructor/${course.id}/analytics`}
+            className="font-medium hover:underline"
+          >
+            {course.title}
+          </Link>
+          <CourseStatusBadge status={course.status} />
         </div>
       </td>
       <td className="px-4 py-3 tabular-nums">
