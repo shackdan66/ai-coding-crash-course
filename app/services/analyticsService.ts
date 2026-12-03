@@ -42,16 +42,24 @@ export function getAnalyticsSummary(
   const visibleCourses = getVisibleCourses(instructorId);
   const courseIds = visibleCourses.map((course) => course.id);
   const students = getStudents(courseIds, period);
-  const lessonCounts = getLessonCounts(courseIds);
+  const lessonResults = getLessonResults(courseIds, students, period);
 
   const summaries = visibleCourses
-    .map((course) => ({
-      ...course,
-      ...summarizeProgress(
+    .map((course) => {
+      const courseLessons = lessonResults.filter(
+        (lesson) => lesson.courseId === course.id
+      );
+      const progress = summarizeProgress(
         students.filter((s) => s.courseId === course.id),
-        lessonCounts.get(course.id) ?? 0
-      ),
-    }))
+        courseLessons.length
+      );
+
+      return {
+        ...course,
+        ...progress,
+        weakLessonCount: countWeakLessons(progress.studentCount, courseLessons),
+      };
+    })
     .sort(
       (a, b) =>
         b.studentCount - a.studentCount || a.title.localeCompare(b.title)
@@ -79,49 +87,96 @@ export function getCourseAnalytics(
 
   if (!course) return null;
 
-  const courseLessons = getLessons(courseId);
-  const progress = summarizeProgress(
-    getStudents([courseId], period),
-    courseLessons.length
-  );
-  const counts = getLessonProgressCounts(courseId, period);
+  const students = getStudents([courseId], period);
+  const courseLessons = getLessonResults([courseId], students, period);
 
   return {
     ...course,
-    ...progress,
-    lessons: courseLessons.map((lesson) => {
-      const { openedCount, completedCount } = counts.get(lesson.id) ?? {
-        openedCount: 0,
-        completedCount: 0,
-      };
-      const percentOfStudents = (part: number) =>
-        progress.studentCount === 0
-          ? null
-          : toPercent(part, progress.studentCount);
-
-      return {
-        ...lesson,
-        openedCount,
-        openedPercent: percentOfStudents(openedCount),
-        completedCount,
-        completedPercent: percentOfStudents(completedCount),
-      };
-    }),
+    ...summarizeProgress(students, courseLessons.length),
+    weakLessonCount: countWeakLessons(students.length, courseLessons),
+    biggestDrops: courseLessons
+      .filter((lesson) => lesson.isWeak)
+      .sort((a, b) => b.drop - a.drop)
+      .slice(0, 3),
+    lessons: courseLessons,
   };
 }
 
-/** A course's lessons, by module position and then lesson position. */
-function getLessons(courseId: number) {
+// With fewer students, one person can swing a percentage too far.
+const MIN_STUDENTS_TO_FLAG = 10;
+const WEAK_LESSON_DROP_POINTS = 20;
+
+/** Null when there are too few students, or no lessons, to tell. */
+function countWeakLessons(
+  studentCount: number,
+  courseLessons: { isWeak: boolean }[]
+) {
+  if (studentCount < MIN_STUDENTS_TO_FLAG || courseLessons.length === 0) {
+    return null;
+  }
+  return courseLessons.filter((lesson) => lesson.isWeak).length;
+}
+
+/**
+ * Every lesson of the given courses, in course order, with how many selected
+ * students opened and completed it. A lesson is weak when its completion rate
+ * is at least 20 points below the lesson before it.
+ */
+function getLessonResults(
+  courseIds: number[],
+  students: { courseId: number }[],
+  period: AnalyticsPeriod
+) {
+  const courseLessons = getLessons(courseIds);
+  const counts = getLessonProgressCounts(courseIds, period);
+  const completedBy = (lessonId: number) =>
+    counts.get(lessonId)?.completedCount ?? 0;
+
+  return courseLessons.map((lesson, index) => {
+    const studentCount = students.filter(
+      (s) => s.courseId === lesson.courseId
+    ).length;
+    const openedCount = counts.get(lesson.id)?.openedCount ?? 0;
+    const completedCount = completedBy(lesson.id);
+    const previous = courseLessons[index - 1];
+    const drop =
+      previous?.courseId === lesson.courseId
+        ? completedBy(previous.id) - completedCount
+        : 0;
+    const percentOfStudents = (part: number) =>
+      studentCount === 0 ? null : toPercent(part, studentCount);
+
+    return {
+      ...lesson,
+      openedCount,
+      openedPercent: percentOfStudents(openedCount),
+      completedCount,
+      completedPercent: percentOfStudents(completedCount),
+      /** How many fewer students completed this than the lesson before it. */
+      drop,
+      dropPoints: studentCount === 0 ? 0 : Math.round((drop / studentCount) * 100),
+      // Whole numbers, so a drop of exactly 20 points is never missed.
+      isWeak:
+        studentCount >= MIN_STUDENTS_TO_FLAG &&
+        drop * 100 >= WEAK_LESSON_DROP_POINTS * studentCount,
+    };
+  });
+}
+
+/** Lessons by course, then module position, then lesson position. */
+function getLessons(courseIds: number[]) {
   return db
     .select({
       id: lessons.id,
+      courseId: modules.courseId,
       title: lessons.title,
       moduleTitle: modules.title,
     })
     .from(lessons)
     .innerJoin(modules, eq(lessons.moduleId, modules.id))
-    .where(eq(modules.courseId, courseId))
+    .where(inArray(modules.courseId, courseIds))
     .orderBy(
+      asc(modules.courseId),
       asc(modules.position),
       asc(modules.id),
       asc(lessons.position),
@@ -134,8 +189,11 @@ function getLessons(courseId: number) {
  * How many students opened and completed each lesson, each counted once.
  * Opened means in progress or completed.
  */
-function getLessonProgressCounts(courseId: number, period: AnalyticsPeriod) {
-  const selected = selectStudents([courseId], period);
+function getLessonProgressCounts(
+  courseIds: number[],
+  period: AnalyticsPeriod
+) {
+  const selected = selectStudents(courseIds, period);
 
   const rows = db
     .select({
@@ -254,18 +312,6 @@ function getStudents(courseIds: number[], period: AnalyticsPeriod) {
     )
     .groupBy(selected.courseId, selected.userId)
     .all();
-}
-
-function getLessonCounts(courseIds: number[]) {
-  const rows = db
-    .select({ courseId: modules.courseId, total: countDistinct(lessons.id) })
-    .from(modules)
-    .innerJoin(lessons, eq(lessons.moduleId, modules.id))
-    .where(inArray(modules.courseId, courseIds))
-    .groupBy(modules.courseId)
-    .all();
-
-  return new Map(rows.map((row) => [row.courseId, row.total]));
 }
 
 /**

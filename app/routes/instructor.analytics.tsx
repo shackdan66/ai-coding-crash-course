@@ -86,6 +86,9 @@ function CourseRow({
           </>
         )}
       </td>
+      <td className="px-4 py-3 tabular-nums">
+        {course.weakLessonCount ?? "—"}
+      </td>
     </tr>
   );
 }
@@ -161,6 +164,9 @@ export default function InstructorAnalytics({
                     <th scope="col" className="px-4 py-3 font-medium">
                       Average progress
                     </th>
+                    <th scope="col" className="px-4 py-3 font-medium">
+                      Weak lessons
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -175,6 +181,12 @@ export default function InstructorAnalytics({
               </table>
             </CardContent>
           </Card>
+
+          <p className="mt-3 text-sm text-muted-foreground">
+            A weak lesson is completed by far fewer students than the lesson
+            before it: a drop of at least 20 percentage points. Courses with
+            fewer than 10 students in the period show “—”.
+          </p>
         </>
       )}
     </div>

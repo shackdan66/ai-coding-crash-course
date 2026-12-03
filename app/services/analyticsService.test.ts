@@ -542,4 +542,126 @@ describe("analyticsService", () => {
       expect(list("30d")).toEqual(list("all"));
     });
   });
+
+  describe("weak lessons", () => {
+    /** Enrolls students and has the first N of them complete each lesson. */
+    function completions(
+      students: number,
+      perLesson: number[],
+      lessons = createLessons(base.course.id, perLesson.length)
+    ) {
+      const users = Array.from({ length: students }, () => createUser());
+      for (const user of users) enroll(user.id, base.course.id);
+      perLesson.forEach((howMany, i) => {
+        for (const user of users.slice(0, howMany)) {
+          setProgress(user.id, lessons[i].id);
+        }
+      });
+    }
+
+    function flags() {
+      return getCourseAnalytics(base.course.id)!.lessons.map((l) => l.isWeak);
+    }
+
+    it("flags a drop of exactly 20 points but not a smaller one", () => {
+      completions(20, [20, 16, 13]); // 100% -> 80% -> 65%
+
+      expect(flags()).toEqual([false, true, false]);
+    });
+
+    it("uses exact counts, not rounded percentages", () => {
+      completions(24, [24, 20, 15]); // drops of 16.7 and 20.8 points
+
+      expect(flags()).toEqual([false, false, true]);
+    });
+
+    it("never flags the first lesson", () => {
+      completions(10, [0, 0]);
+
+      expect(flags()).toEqual([false, false]);
+    });
+
+    it("flags nothing with 9 students and starts at 10", () => {
+      completions(9, [9, 0]);
+      expect(flags()).toEqual([false, false]);
+
+      enroll(createUser().id, base.course.id);
+      expect(flags()).toEqual([false, true]);
+    });
+
+    it("compares with the last lesson of the previous module", () => {
+      const first = createLessons(base.course.id, 2);
+      const second = testDb
+        .insert(schema.modules)
+        .values({ courseId: base.course.id, title: "Second", position: 2 })
+        .returning()
+        .get();
+      const next = testDb
+        .insert(schema.lessons)
+        .values({ moduleId: second.id, title: "Next", position: 1 })
+        .returning()
+        .get();
+      completions(10, [10, 10, 5], [...first, next]);
+
+      expect(flags()).toEqual([false, false, true]);
+    });
+
+    it("does not flag a lesson that more students completed", () => {
+      completions(10, [2, 10]);
+
+      expect(flags()).toEqual([false, false]);
+    });
+
+    it("gives the three biggest drops, largest first", () => {
+      completions(20, [20, 16, 11, 5, 1]); // drops of 4, 5, 6, 4 students
+
+      expect(
+        getCourseAnalytics(base.course.id)!.biggestDrops.map((l) => [
+          l.title,
+          l.dropPoints,
+        ])
+      ).toEqual([
+        ["Lesson 4", 30],
+        ["Lesson 3", 25],
+        ["Lesson 2", 20],
+      ]);
+    });
+
+    it("counts each course's weak lessons in the summary", () => {
+      completions(10, [10, 5, 1]);
+      createLessons(createCourse("Second").id, 2);
+
+      expect(
+        getAnalyticsSummary(base.instructor.id).courses.map((c) => [
+          c.title,
+          c.weakLessonCount,
+        ])
+      ).toEqual([
+        ["Test Course", 2],
+        ["Second", null],
+      ]);
+    });
+
+    it("counts null weak lessons when there are too few students to tell", () => {
+      completions(9, [9, 0]);
+
+      expect(firstCourse().weakLessonCount).toBeNull();
+    });
+
+    it("follows the selected period", () => {
+      const lessons = createLessons(base.course.id, 2);
+      for (let i = 0; i < 10; i++) {
+        const user = createUser();
+        enroll(user.id, base.course.id, "2020-01-01T00:00:00.000Z");
+        setProgress(user.id, lessons[0].id);
+      }
+
+      expect(
+        getAnalyticsSummary(base.instructor.id, "all").courses[0].weakLessonCount
+      ).toBe(1);
+      expect(
+        getAnalyticsSummary(base.instructor.id, "30d").courses[0].weakLessonCount
+      ).toBeNull();
+    });
+  });
 });

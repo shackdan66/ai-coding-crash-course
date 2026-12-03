@@ -138,6 +138,40 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
         />
       </div>
 
+      {course.lessons.length > 0 && course.studentCount > 0 && (
+        <section className="mb-6">
+          <h2 className="mb-3 text-xl font-semibold">Biggest drops</h2>
+          {course.weakLessonCount === null ? (
+            <p className="text-sm text-muted-foreground">
+              Weak lessons are flagged once 10 students are in the period.
+            </p>
+          ) : course.biggestDrops.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No lesson drops by 20 percentage points or more.
+            </p>
+          ) : (
+            <ul className="grid gap-4 sm:grid-cols-3">
+              {course.biggestDrops.map((lesson) => (
+                <li key={lesson.id}>
+                  <Card className="h-full">
+                    <CardContent>
+                      <p className="font-medium">{lesson.title}</p>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        Completed by {lesson.drop} fewer students than the
+                        lesson before it, out of {students}
+                      </p>
+                      <p className="mt-2 text-2xl font-bold tabular-nums">
+                        −{lesson.dropPoints} points
+                      </p>
+                    </CardContent>
+                  </Card>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+
       <h2 className="mb-3 text-xl font-semibold">Lessons</h2>
 
       {course.lessons.length === 0 ? (
@@ -173,6 +207,11 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
                     <td className="px-4 py-3">
                       <div className="font-medium">
                         {index + 1}. {lesson.title}
+                        {lesson.isWeak && (
+                          <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                            Weak: −{lesson.dropPoints} points
+                          </span>
+                        )}
                       </div>
                       <div className="text-sm text-muted-foreground">
                         {lesson.moduleTitle}
