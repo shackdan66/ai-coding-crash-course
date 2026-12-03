@@ -120,6 +120,27 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
         />
       </div>
 
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <StatCard
+          label="Average rating"
+          value={
+            course.averageRating === null
+              ? "—"
+              : course.averageRating.toFixed(1)
+          }
+          note={
+            course.averageRating === null
+              ? "No ratings"
+              : `${course.ratingCount} ${course.ratingCount === 1 ? "rating" : "ratings"}`
+          }
+        />
+        <StatCard
+          label="Unanswered questions"
+          value={course.unansweredCount}
+          note="Right now, whatever the period"
+        />
+      </div>
+
       <h2 className="mb-3 text-xl font-semibold">Sales</h2>
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <StatCard label="Total sales" value={formatMoney(course.salesTotal)} />

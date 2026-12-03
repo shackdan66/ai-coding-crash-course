@@ -89,6 +89,20 @@ function CourseRow({
         )}
       </td>
       <td className="px-4 py-3 tabular-nums">
+        {course.averageRating === null ? (
+          "—"
+        ) : (
+          <>
+            {course.averageRating.toFixed(1)}{" "}
+            <span className="text-sm text-muted-foreground">
+              ({course.ratingCount}{" "}
+              {course.ratingCount === 1 ? "rating" : "ratings"})
+            </span>
+          </>
+        )}
+      </td>
+      <td className="px-4 py-3 tabular-nums">{course.unansweredCount}</td>
+      <td className="px-4 py-3 tabular-nums">
         {formatMoney(course.salesTotal)}
       </td>
       <td className="px-4 py-3 tabular-nums">
@@ -175,6 +189,12 @@ export default function InstructorAnalytics({
                     </th>
                     <th scope="col" className="px-4 py-3 font-medium">
                       Average progress
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-medium">
+                      Rating
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-medium">
+                      Unanswered questions
                     </th>
                     <th scope="col" className="px-4 py-3 font-medium">
                       Sales

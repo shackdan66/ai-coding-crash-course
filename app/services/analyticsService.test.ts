@@ -780,4 +780,119 @@ describe("analyticsService", () => {
       }
     });
   });
+
+  describe("ratings", () => {
+    function rate(userId: number, rating: number, courseId = base.course.id) {
+      testDb
+        .insert(schema.courseRatings)
+        .values({ userId, courseId, rating })
+        .run();
+    }
+
+    it("averages students' ratings to one decimal place", () => {
+      for (const rating of [5, 4, 4]) {
+        const user = createUser();
+        enroll(user.id, base.course.id);
+        rate(user.id, rating);
+      }
+
+      const expected = { averageRating: 4.3, ratingCount: 3 };
+      expect(firstCourse()).toMatchObject(expected);
+      expect(getCourseAnalytics(base.course.id)).toMatchObject(expected);
+    });
+
+    it("has no average when nobody has rated the course", () => {
+      enroll(base.user.id, base.course.id);
+
+      expect(firstCourse()).toMatchObject({
+        averageRating: null,
+        ratingCount: 0,
+      });
+    });
+
+    it("ignores the owner, people who aren't enrolled, and other courses", () => {
+      const second = createCourse("Second");
+      enroll(base.instructor.id, base.course.id);
+      rate(base.instructor.id, 5);
+      rate(createUser().id, 5);
+      enroll(base.user.id, base.course.id);
+      rate(base.user.id, 1, second.id);
+
+      expect(firstCourse().ratingCount).toBe(0);
+    });
+
+    it("counts a rating once when the enrollment is duplicated", () => {
+      enroll(base.user.id, base.course.id);
+      enroll(base.user.id, base.course.id);
+      rate(base.user.id, 4);
+
+      expect(firstCourse()).toMatchObject({
+        averageRating: 4,
+        ratingCount: 1,
+      });
+    });
+
+    it("uses only students who enrolled in the period", () => {
+      const older = createUser();
+      enroll(older.id, base.course.id, "2020-01-01T00:00:00.000Z");
+      rate(older.id, 1);
+      enroll(base.user.id, base.course.id);
+      rate(base.user.id, 5);
+
+      const rating = (period: "30d" | "all") =>
+        getAnalyticsSummary(base.instructor.id, period).courses[0];
+      expect(rating("30d")).toMatchObject({ averageRating: 5, ratingCount: 1 });
+      expect(rating("all")).toMatchObject({ averageRating: 3, ratingCount: 2 });
+    });
+  });
+
+  describe("unanswered questions", () => {
+    function ask(lessonId: number, parentId?: number, userId = base.user.id) {
+      return testDb
+        .insert(schema.comments)
+        .values({
+          lessonId,
+          userId,
+          parentId,
+          body: "A question",
+          createdAt: "2020-01-01T00:00:00.000Z",
+        })
+        .returning()
+        .get();
+    }
+
+    it("counts each course's unanswered questions", () => {
+      const second = createCourse("Second");
+      createCourse("Third");
+      const [lesson] = createLessons(base.course.id, 1);
+      const [otherLesson] = createLessons(second.id, 1);
+      ask(lesson.id);
+      ask(lesson.id);
+      const answered = ask(lesson.id);
+      ask(lesson.id, answered.id, base.instructor.id);
+      const helped = ask(otherLesson.id);
+      ask(otherLesson.id, helped.id, createUser().id);
+
+      expect(
+        getAnalyticsSummary(base.instructor.id)
+          .courses.map((c) => [c.title, c.unansweredCount])
+          .sort()
+      ).toEqual([
+        ["Second", 1],
+        ["Test Course", 2],
+        ["Third", 0],
+      ]);
+      expect(getCourseAnalytics(second.id)?.unansweredCount).toBe(1);
+    });
+
+    it("ignores the period", () => {
+      const [lesson] = createLessons(base.course.id, 1);
+      ask(lesson.id);
+
+      expect(
+        getAnalyticsSummary(base.instructor.id, "30d").courses[0].unansweredCount
+      ).toBe(1);
+      expect(getCourseAnalytics(base.course.id, "30d")?.unansweredCount).toBe(1);
+    });
+  });
 });

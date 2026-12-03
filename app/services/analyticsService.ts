@@ -1,6 +1,7 @@
 import {
   and,
   asc,
+  avg,
   count,
   countDistinct,
   eq,
@@ -18,6 +19,7 @@ import {
   CourseStatus,
   LessonProgressStatus,
   coupons,
+  courseRatings,
   courses,
   enrollments,
   lessonProgress,
@@ -25,13 +27,15 @@ import {
   modules,
   purchases,
 } from "~/db/schema";
+import { getUnansweredQuestions } from "./commentService";
 import { getPeriodStart, type AnalyticsPeriod } from "~/lib/analytics-period";
 
 // ─── Analytics Service ───
 // Course performance as totals and averages, never named students.
 //
 // A period selects students by when they enrolled, then counts everything they
-// have done since. Sales use the purchase date instead.
+// have done since. Sales use the purchase date instead, and unanswered
+// questions are always current.
 // Uses positional parameters (project convention).
 
 /**
@@ -47,6 +51,8 @@ export function getAnalyticsSummary(
   const students = getStudents(courseIds, period);
   const lessonResults = getLessonResults(courseIds, students, period);
   const sales = getSales(courseIds, period);
+  const ratings = getRatings(courseIds, period);
+  const unanswered = getUnansweredCounts(instructorId);
 
   const summaries = visibleCourses
     .map((course) => {
@@ -63,6 +69,8 @@ export function getAnalyticsSummary(
         ...progress,
         weakLessonCount: countWeakLessons(progress.studentCount, courseLessons),
         ...(sales.get(course.id) ?? NO_SALES),
+        ...(ratings.get(course.id) ?? NO_RATINGS),
+        unansweredCount: unanswered.get(course.id) ?? 0,
       };
     })
     .sort(
@@ -88,21 +96,30 @@ export function getCourseAnalytics(
   period: AnalyticsPeriod = "all"
 ) {
   const course = db
-    .select({ id: courses.id, title: courses.title, status: courses.status })
+    .select({
+      id: courses.id,
+      title: courses.title,
+      status: courses.status,
+      instructorId: courses.instructorId,
+    })
     .from(courses)
     .where(eq(courses.id, courseId))
     .get();
 
   if (!course) return null;
 
+  const { instructorId, ...details } = course;
+
   const students = getStudents([courseId], period);
   const courseLessons = getLessonResults([courseId], students, period);
 
   return {
-    ...course,
+    ...details,
     ...summarizeProgress(students, courseLessons.length),
     weakLessonCount: countWeakLessons(students.length, courseLessons),
     ...(getSales([courseId], period).get(courseId) ?? NO_SALES),
+    ...(getRatings([courseId], period).get(courseId) ?? NO_RATINGS),
+    unansweredCount: getUnansweredCounts(instructorId).get(courseId) ?? 0,
     biggestDrops: courseLessons
       .filter((lesson) => lesson.isWeak)
       .sort((a, b) => b.drop - a.drop)
@@ -151,6 +168,46 @@ function getSales(courseIds: number[], period: AnalyticsPeriod) {
       { salesTotal, purchaseCount, seatCount: seatCounts.get(courseId) ?? 0 },
     ])
   );
+}
+
+const NO_RATINGS = { averageRating: null, ratingCount: 0 };
+
+/** Selected students' ratings, averaged to one decimal place, by course. */
+function getRatings(courseIds: number[], period: AnalyticsPeriod) {
+  const selected = selectStudents(courseIds, period);
+
+  const rows = db
+    .select({
+      courseId: selected.courseId,
+      average: avg(courseRatings.rating).mapWith(Number),
+      ratingCount: count(),
+    })
+    .from(selected)
+    .innerJoin(
+      courseRatings,
+      and(
+        eq(courseRatings.courseId, selected.courseId),
+        eq(courseRatings.userId, selected.userId)
+      )
+    )
+    .groupBy(selected.courseId)
+    .all();
+
+  return new Map(
+    rows.map(({ courseId, average, ratingCount }) => [
+      courseId,
+      { averageRating: Math.round(average * 10) / 10, ratingCount },
+    ])
+  );
+}
+
+/** Uses the Questions page's own rule, so the two always agree. */
+function getUnansweredCounts(instructorId: number | null) {
+  const counts = new Map<number, number>();
+  for (const { courseId } of getUnansweredQuestions(instructorId)) {
+    counts.set(courseId, (counts.get(courseId) ?? 0) + 1);
+  }
+  return counts;
 }
 
 // With fewer students, one person can swing a percentage too far.
