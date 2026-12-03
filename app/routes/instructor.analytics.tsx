@@ -2,6 +2,8 @@ import { Link, isRouteErrorResponse } from "react-router";
 import type { Route } from "./+types/instructor.analytics";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
 import { getAnalyticsSummary } from "~/services/analyticsService";
+import { AnalyticsPeriodPicker } from "~/components/analytics-period-picker";
+import { parseAnalyticsPeriod, type AnalyticsPeriod } from "~/lib/analytics-period";
 import { CourseStatusBadge } from "~/components/course-status-badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
@@ -12,22 +14,37 @@ export function meta() {
   return [{ title: "Analytics — Cadence" }];
 }
 
-export async function loader({ request }: Route.LoaderArgs) {
+export async function loader({ request, url }: Route.LoaderArgs) {
   const { userId, isAdmin } = await requireInstructorOrAdmin(request);
 
   // Admins span every course; instructors see only the courses they own.
-  return { ...getAnalyticsSummary(isAdmin ? null : userId), isAdmin };
+  const period = parseAnalyticsPeriod(url.searchParams.get("period"));
+
+  return {
+    ...getAnalyticsSummary(isAdmin ? null : userId, period),
+    isAdmin,
+    period,
+  };
 }
 
 type CourseSummary = Awaited<ReturnType<typeof loader>>["courses"][number];
 
-function CourseRow({ course }: { course: CourseSummary }) {
+function CourseRow({
+  course,
+  period,
+}: {
+  course: CourseSummary;
+  period: AnalyticsPeriod;
+}) {
   return (
     <tr className="border-b last:border-0">
       <td className="px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
           <Link
-            to={`/instructor/${course.id}/analytics`}
+            to={{
+              pathname: `/instructor/${course.id}/analytics`,
+              search: period === "all" ? "" : `?period=${period}`,
+            }}
             className="font-medium hover:underline"
           >
             {course.title}
@@ -37,7 +54,9 @@ function CourseRow({ course }: { course: CourseSummary }) {
       </td>
       <td className="px-4 py-3 tabular-nums">
         {course.studentCount === 0 ? (
-          <span className="text-muted-foreground">No students yet</span>
+          <span className="text-muted-foreground">
+            {period === "all" ? "No students yet" : "No students in this period"}
+          </span>
         ) : (
           course.studentCount
         )}
@@ -74,7 +93,7 @@ function CourseRow({ course }: { course: CourseSummary }) {
 export default function InstructorAnalytics({
   loaderData,
 }: Route.ComponentProps) {
-  const { courses, totalStudents, isAdmin } = loaderData;
+  const { courses, totalStudents, isAdmin, period } = loaderData;
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
@@ -111,6 +130,8 @@ export default function InstructorAnalytics({
         </Card>
       ) : (
         <>
+          <AnalyticsPeriodPicker period={period} />
+
           <Card className="mb-6 max-w-xs">
             <CardContent>
               <p className="text-sm text-muted-foreground">Total students</p>
@@ -144,7 +165,11 @@ export default function InstructorAnalytics({
                 </thead>
                 <tbody>
                   {courses.map((course) => (
-                    <CourseRow key={course.id} course={course} />
+                    <CourseRow
+                      key={course.id}
+                      course={course}
+                      period={period}
+                    />
                   ))}
                 </tbody>
               </table>

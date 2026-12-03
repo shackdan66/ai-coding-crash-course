@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
 
@@ -46,8 +46,11 @@ function createCourse(
     .get();
 }
 
-function enroll(userId: number, courseId: number) {
-  testDb.insert(schema.enrollments).values({ userId, courseId }).run();
+function enroll(userId: number, courseId: number, enrolledAt?: string) {
+  testDb
+    .insert(schema.enrollments)
+    .values({ userId, courseId, enrolledAt })
+    .run();
 }
 
 function createLessons(courseId: number, howMany: number) {
@@ -463,6 +466,80 @@ describe("analyticsService", () => {
       expect(JSON.stringify(getCourseAnalytics(base.course.id))).not.toContain(
         base.user.name
       );
+    });
+  });
+
+  describe("time periods", () => {
+    const at = (iso: string) => new Date(iso).toISOString();
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date("2026-06-30T12:00:00Z") });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function counts(period: "30d" | "90d" | "all") {
+      const summary = getAnalyticsSummary(base.instructor.id, period);
+      return [summary.totalStudents, summary.courses[0].studentCount];
+    }
+
+    it("includes students from the exact start of the period onwards", () => {
+      enroll(createUser().id, base.course.id, at("2026-05-31T12:00:00Z"));
+      enroll(createUser().id, base.course.id, at("2026-05-31T11:59:59Z"));
+      enroll(createUser().id, base.course.id, at("2026-04-01T12:00:00Z"));
+      enroll(createUser().id, base.course.id, at("2026-04-01T11:59:59Z"));
+
+      expect(counts("30d")).toEqual([1, 1]);
+      expect(counts("90d")).toEqual([3, 3]);
+      expect(counts("all")).toEqual([4, 4]);
+    });
+
+    it("uses a student's earliest enrollment when rows are duplicated", () => {
+      enroll(base.user.id, base.course.id, at("2026-06-29T12:00:00Z"));
+      enroll(base.user.id, base.course.id, at("2026-01-01T12:00:00Z"));
+
+      expect(counts("30d")).toEqual([0, 0]);
+      expect(counts("all")).toEqual([1, 1]);
+    });
+
+    it("measures progress and lessons for the selected students only", () => {
+      const lessons = createLessons(base.course.id, 2);
+      const older = createUser();
+      enroll(base.user.id, base.course.id, at("2026-06-20T12:00:00Z"));
+      enroll(older.id, base.course.id, at("2026-01-01T12:00:00Z"));
+      for (const lesson of lessons) setProgress(older.id, lesson.id);
+      setProgress(base.user.id, lessons[0].id);
+
+      const recent = { studentCount: 1, finishedCount: 0, averageProgress: 50 };
+      expect(
+        getAnalyticsSummary(base.instructor.id, "30d").courses[0]
+      ).toMatchObject(recent);
+      expect(getCourseAnalytics(base.course.id, "30d")).toMatchObject({
+        ...recent,
+        lessons: [
+          { openedCount: 1, completedCount: 1, completedPercent: 100 },
+          { openedCount: 0, completedCount: 0, completedPercent: 0 },
+        ],
+      });
+    });
+
+    it("lists the same courses in every period", () => {
+      createCourse("Draft", base.instructor.id, schema.CourseStatus.Draft);
+      const oldDraft = createCourse(
+        "Old draft",
+        base.instructor.id,
+        schema.CourseStatus.Draft
+      );
+      enroll(base.user.id, oldDraft.id, at("2025-01-01T12:00:00Z"));
+
+      const list = (period: "30d" | "all") =>
+        getAnalyticsSummary(base.instructor.id, period)
+          .courses.map((c) => c.title)
+          .sort();
+      expect(list("30d")).toEqual(["Old draft", "Test Course"]);
+      expect(list("30d")).toEqual(list("all"));
     });
   });
 });

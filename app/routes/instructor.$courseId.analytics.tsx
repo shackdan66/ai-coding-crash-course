@@ -2,6 +2,8 @@ import { Link, data, isRouteErrorResponse } from "react-router";
 import type { Route } from "./+types/instructor.$courseId.analytics";
 import { requireCourseManager } from "~/lib/access.server";
 import { getCourseAnalytics } from "~/services/analyticsService";
+import { AnalyticsPeriodPicker } from "~/components/analytics-period-picker";
+import { parseAnalyticsPeriod } from "~/lib/analytics-period";
 import { CourseStatusBadge } from "~/components/course-status-badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
@@ -13,15 +15,16 @@ export function meta({ loaderData }: Route.MetaArgs) {
   return [{ title: `Analytics: ${title} — Cadence` }];
 }
 
-export async function loader({ params, request }: Route.LoaderArgs) {
+export async function loader({ params, request, url }: Route.LoaderArgs) {
   const { id } = await requireCourseManager(request, params.courseId);
-  const course = getCourseAnalytics(id);
+  const period = parseAnalyticsPeriod(url.searchParams.get("period"));
+  const course = getCourseAnalytics(id, period);
 
   if (!course) {
     throw data("Course not found.", { status: 404 });
   }
 
-  return { course };
+  return { course, period };
 }
 
 function StatCard({
@@ -74,13 +77,19 @@ function LessonCount({
 }
 
 export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
-  const { course } = loaderData;
+  const { course, period } = loaderData;
   const students = `${course.studentCount} ${course.studentCount === 1 ? "student" : "students"}`;
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
       <nav className="mb-6 text-sm text-muted-foreground">
-        <Link to="/instructor/analytics" className="hover:text-foreground">
+        <Link
+          to={{
+            pathname: "/instructor/analytics",
+            search: period === "all" ? "" : `?period=${period}`,
+          }}
+          className="hover:text-foreground"
+        >
           Analytics
         </Link>
         <span className="mx-2">/</span>
@@ -95,11 +104,19 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
         </Link>
       </div>
 
+      <AnalyticsPeriodPicker period={period} />
+
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
         <StatCard
           label="Students"
           value={course.studentCount === 0 ? "—" : course.studentCount}
-          note={course.studentCount === 0 ? "No students yet" : undefined}
+          note={
+            course.studentCount > 0
+              ? undefined
+              : period === "all"
+                ? "No students yet"
+                : "No students in this period"
+          }
         />
         <StatCard
           label="Finished"

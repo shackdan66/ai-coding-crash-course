@@ -1,4 +1,16 @@
-import { and, asc, countDistinct, eq, exists, inArray, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  countDistinct,
+  eq,
+  exists,
+  gte,
+  inArray,
+  min,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "~/db";
 import {
   CourseStatus,
@@ -10,19 +22,26 @@ import {
   modules,
   purchases,
 } from "~/db/schema";
+import { getPeriodStart, type AnalyticsPeriod } from "~/lib/analytics-period";
 
 // ─── Analytics Service ───
 // Course performance as totals and averages, never named students.
+//
+// A period selects students by when they enrolled, then counts everything they
+// have done since.
 // Uses positional parameters (project convention).
 
 /**
  * Every visible course, most students first. Pass null for instructorId to
  * span every course (admins).
  */
-export function getAnalyticsSummary(instructorId: number | null) {
+export function getAnalyticsSummary(
+  instructorId: number | null,
+  period: AnalyticsPeriod = "all"
+) {
   const visibleCourses = getVisibleCourses(instructorId);
   const courseIds = visibleCourses.map((course) => course.id);
-  const students = getStudents(courseIds);
+  const students = getStudents(courseIds, period);
   const lessonCounts = getLessonCounts(courseIds);
 
   const summaries = visibleCourses
@@ -48,7 +67,10 @@ export function getAnalyticsSummary(instructorId: number | null) {
  * One course's progress, with every lesson in course order. Returns null when
  * the course does not exist.
  */
-export function getCourseAnalytics(courseId: number) {
+export function getCourseAnalytics(
+  courseId: number,
+  period: AnalyticsPeriod = "all"
+) {
   const course = db
     .select({ id: courses.id, title: courses.title, status: courses.status })
     .from(courses)
@@ -59,10 +81,10 @@ export function getCourseAnalytics(courseId: number) {
 
   const courseLessons = getLessons(courseId);
   const progress = summarizeProgress(
-    getStudents([courseId]),
+    getStudents([courseId], period),
     courseLessons.length
   );
-  const counts = getLessonProgressCounts(courseId);
+  const counts = getLessonProgressCounts(courseId, period);
 
   return {
     ...course,
@@ -112,7 +134,9 @@ function getLessons(courseId: number) {
  * How many students opened and completed each lesson, each counted once.
  * Opened means in progress or completed.
  */
-function getLessonProgressCounts(courseId: number) {
+function getLessonProgressCounts(courseId: number, period: AnalyticsPeriod) {
+  const selected = selectStudents([courseId], period);
+
   const rows = db
     .select({
       lessonId: lessonProgress.lessonId,
@@ -124,21 +148,14 @@ function getLessonProgressCounts(courseId: number) {
     .from(lessonProgress)
     .innerJoin(lessons, eq(lessonProgress.lessonId, lessons.id))
     .innerJoin(modules, eq(lessons.moduleId, modules.id))
-    .innerJoin(courses, eq(modules.courseId, courses.id))
     .innerJoin(
-      enrollments,
+      selected,
       and(
-        eq(enrollments.courseId, courses.id),
-        eq(enrollments.userId, lessonProgress.userId)
+        eq(selected.courseId, modules.courseId),
+        eq(selected.userId, lessonProgress.userId)
       )
     )
-    .where(
-      and(
-        eq(courses.id, courseId),
-        ne(lessonProgress.userId, courses.instructorId),
-        ne(lessonProgress.status, LessonProgressStatus.NotStarted)
-      )
-    )
+    .where(ne(lessonProgress.status, LessonProgressStatus.NotStarted))
     .groupBy(lessonProgress.lessonId)
     .all();
 
@@ -188,29 +205,17 @@ function toPercent(part: number, whole: number) {
 }
 
 /**
- * One row per student per course, with how many of its current lessons they
- * have completed. The course's owner is not a student. Counting distinct
- * lessons keeps duplicate enrollment and progress rows from inflating results.
+ * The students a period covers, as a subquery to join: one row per student per
+ * course, dated by their earliest enrollment. The course's owner is not a
+ * student.
  */
-function getStudents(courseIds: number[]) {
+function selectStudents(courseIds: number[], period: AnalyticsPeriod) {
+  const start = getPeriodStart(period);
+
   return db
-    .select({
-      courseId: enrollments.courseId,
-      userId: enrollments.userId,
-      completedLessons: countDistinct(lessonProgress.lessonId),
-    })
+    .select({ courseId: enrollments.courseId, userId: enrollments.userId })
     .from(enrollments)
     .innerJoin(courses, eq(enrollments.courseId, courses.id))
-    .leftJoin(modules, eq(modules.courseId, courses.id))
-    .leftJoin(lessons, eq(lessons.moduleId, modules.id))
-    .leftJoin(
-      lessonProgress,
-      and(
-        eq(lessonProgress.lessonId, lessons.id),
-        eq(lessonProgress.userId, enrollments.userId),
-        eq(lessonProgress.status, LessonProgressStatus.Completed)
-      )
-    )
     .where(
       and(
         inArray(enrollments.courseId, courseIds),
@@ -218,6 +223,36 @@ function getStudents(courseIds: number[]) {
       )
     )
     .groupBy(enrollments.courseId, enrollments.userId)
+    .having(start === null ? undefined : gte(min(enrollments.enrolledAt), start))
+    .as("selected_students");
+}
+
+/**
+ * The selected students, with how many of the course's current lessons each has
+ * completed. Counting distinct lessons keeps duplicate progress rows from
+ * inflating results.
+ */
+function getStudents(courseIds: number[], period: AnalyticsPeriod) {
+  const selected = selectStudents(courseIds, period);
+
+  return db
+    .select({
+      courseId: selected.courseId,
+      userId: selected.userId,
+      completedLessons: countDistinct(lessonProgress.lessonId),
+    })
+    .from(selected)
+    .leftJoin(modules, eq(modules.courseId, selected.courseId))
+    .leftJoin(lessons, eq(lessons.moduleId, modules.id))
+    .leftJoin(
+      lessonProgress,
+      and(
+        eq(lessonProgress.lessonId, lessons.id),
+        eq(lessonProgress.userId, selected.userId),
+        eq(lessonProgress.status, LessonProgressStatus.Completed)
+      )
+    )
+    .groupBy(selected.courseId, selected.userId)
     .all();
 }
 
