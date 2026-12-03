@@ -1,7 +1,18 @@
-import { Link, isRouteErrorResponse } from "react-router";
+import { Link, isRouteErrorResponse, useSearchParams } from "react-router";
 import type { Route } from "./+types/instructor.analytics";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
-import { getAnalyticsSummary } from "~/services/analyticsService";
+import {
+  getAnalyticsInstructors,
+  getAnalyticsSummary,
+  resolveInstructorFilter,
+} from "~/services/analyticsService";
+import {
+  ANALYTICS_COLUMNS,
+  parseAnalyticsSort,
+  sortCourses,
+  type AnalyticsColumn,
+  type AnalyticsSort,
+} from "~/lib/analytics-sort";
 import { AnalyticsPeriodPicker } from "~/components/analytics-period-picker";
 import { parseAnalyticsPeriod, type AnalyticsPeriod } from "~/lib/analytics-period";
 import { CourseStatusBadge } from "~/components/course-status-badge";
@@ -9,8 +20,8 @@ import { StatCard } from "~/components/stat-card";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
-import { AlertTriangle, BarChart3 } from "lucide-react";
-import { formatMoney } from "~/lib/utils";
+import { AlertTriangle, ArrowDown, ArrowUp, BarChart3 } from "lucide-react";
+import { cn, formatMoney } from "~/lib/utils";
 
 export function meta() {
   return [{ title: "Analytics — Cadence" }];
@@ -21,12 +32,117 @@ export async function loader({ request, url }: Route.LoaderArgs) {
 
   // Admins span every course; instructors see only the courses they own.
   const period = parseAnalyticsPeriod(url.searchParams.get("period"));
+  const sort = parseAnalyticsSort(
+    url.searchParams.get("sort"),
+    url.searchParams.get("dir")
+  );
+  const instructorId = resolveInstructorFilter(
+    userId,
+    isAdmin,
+    url.searchParams.get("instructor")
+  );
+  const summary = getAnalyticsSummary(instructorId, period);
 
   return {
-    ...getAnalyticsSummary(isAdmin ? null : userId, period),
+    ...summary,
+    courses: sortCourses(summary.courses, sort),
     isAdmin,
     period,
+    sort,
+    instructorId,
+    instructors: isAdmin ? getAnalyticsInstructors() : [],
   };
+}
+
+function SortableHeader({
+  column,
+  label,
+  sort,
+}: {
+  column: AnalyticsColumn;
+  label: string;
+  sort: AnalyticsSort;
+}) {
+  const [searchParams] = useSearchParams();
+  const active = sort.column === column;
+  const next = new URLSearchParams(searchParams);
+  // A new column starts at its most useful end: A–Z for titles, else highest.
+  const direction = active
+    ? sort.direction === "asc"
+      ? "desc"
+      : "asc"
+    : column === "course"
+      ? "asc"
+      : "desc";
+  next.set("sort", column);
+  next.set("dir", direction);
+
+  return (
+    <th
+      scope="col"
+      className="px-4 py-3 font-medium"
+      aria-sort={
+        active
+          ? sort.direction === "asc"
+            ? "ascending"
+            : "descending"
+          : undefined
+      }
+    >
+      <Link
+        to={`?${next}`}
+        preventScrollReset
+        className={cn(
+          "inline-flex items-center gap-1 hover:text-foreground",
+          active && "text-foreground"
+        )}
+      >
+        {label}
+        {active &&
+          (sort.direction === "asc" ? (
+            <ArrowUp className="size-3.5" aria-hidden="true" />
+          ) : (
+            <ArrowDown className="size-3.5" aria-hidden="true" />
+          ))}
+      </Link>
+    </th>
+  );
+}
+
+function InstructorFilter({
+  instructors,
+  selectedId,
+}: {
+  instructors: { id: number; name: string }[];
+  selectedId: number | null;
+}) {
+  const [, setSearchParams] = useSearchParams();
+
+  return (
+    <label className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+      <span className="font-medium">Instructor</span>
+      <select
+        value={selectedId ?? ""}
+        onChange={(event) => {
+          const { value } = event.target;
+          setSearchParams((current) => {
+            const next = new URLSearchParams(current);
+            if (value) next.set("instructor", value);
+            else next.delete("instructor");
+            return next;
+          });
+        }}
+        className="rounded-md border bg-background px-3 py-1.5"
+      >
+        <option value="">All instructors</option>
+        {instructors.map(({ id, name }) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 type CourseSummary = Awaited<ReturnType<typeof loader>>["courses"][number];
@@ -38,6 +154,9 @@ function CourseRow({
   course: CourseSummary;
   period: AnalyticsPeriod;
 }) {
+  // Carried along so the detail page's back link returns to this same view.
+  const [searchParams] = useSearchParams();
+
   return (
     <tr className="border-b last:border-0">
       <td className="px-4 py-3">
@@ -45,7 +164,7 @@ function CourseRow({
           <Link
             to={{
               pathname: `/instructor/${course.id}/analytics`,
-              search: period === "all" ? "" : `?period=${period}`,
+              search: searchParams.toString(),
             }}
             className="font-medium hover:underline"
           >
@@ -123,6 +242,9 @@ export default function InstructorAnalytics({
     seatCount,
     isAdmin,
     period,
+    sort,
+    instructorId,
+    instructors,
   } = loaderData;
 
   return (
@@ -160,6 +282,13 @@ export default function InstructorAnalytics({
         </Card>
       ) : (
         <>
+          {isAdmin && (
+            <InstructorFilter
+              instructors={instructors}
+              selectedId={instructorId}
+            />
+          )}
+
           <AnalyticsPeriodPicker period={period} />
 
           <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -178,30 +307,14 @@ export default function InstructorAnalytics({
               <table className="w-full text-left">
                 <thead className="border-b text-sm text-muted-foreground">
                   <tr>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Course
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Students
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Finished
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Average progress
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Rating
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Unanswered questions
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Sales
-                    </th>
-                    <th scope="col" className="px-4 py-3 font-medium">
-                      Weak lessons
-                    </th>
+                    {ANALYTICS_COLUMNS.map(({ key, label }) => (
+                      <SortableHeader
+                        key={key}
+                        column={key}
+                        label={label}
+                        sort={sort}
+                      />
+                    ))}
                   </tr>
                 </thead>
                 <tbody>

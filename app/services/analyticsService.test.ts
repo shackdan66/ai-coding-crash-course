@@ -12,7 +12,12 @@ vi.mock("~/db", () => ({
 }));
 
 // Import after mock so the module picks up our test db
-import { getAnalyticsSummary, getCourseAnalytics } from "./analyticsService";
+import {
+  getAnalyticsInstructors,
+  getAnalyticsSummary,
+  getCourseAnalytics,
+  resolveInstructorFilter,
+} from "./analyticsService";
 
 let nextId = 0;
 
@@ -1009,6 +1014,63 @@ describe("analyticsService", () => {
         ["Earlier quiz", "Lesson 1"],
         ["Later quiz", "Lesson 2"],
       ]);
+    });
+  });
+
+  describe("the admin's instructor filter", () => {
+    it("lists instructors who have courses to show, by name", () => {
+      const zed = testDb
+        .insert(schema.users)
+        .values({
+          name: "Zed",
+          email: "zed@example.com",
+          role: schema.UserRole.Instructor,
+        })
+        .returning()
+        .get();
+      const hidden = createUser(schema.UserRole.Instructor);
+      createCourse("Zed's", zed.id);
+      createCourse("Zed's second", zed.id);
+      createCourse("Empty draft", hidden.id, schema.CourseStatus.Draft);
+
+      expect(getAnalyticsInstructors()).toEqual([
+        { id: base.instructor.id, name: "Test Instructor" },
+        { id: zed.id, name: "Zed" },
+      ]);
+    });
+
+    it("limits an admin to the chosen instructor, totals included", () => {
+      const admin = createUser(schema.UserRole.Admin);
+      const other = createUser(schema.UserRole.Instructor);
+      const theirs = createCourse("Theirs", other.id);
+      enroll(base.user.id, theirs.id);
+      enroll(base.user.id, base.course.id);
+      enroll(createUser().id, base.course.id);
+
+      const scope = resolveInstructorFilter(admin.id, true, String(other.id));
+
+      expect(scope).toBe(other.id);
+      expect(titles(scope)).toEqual(["Theirs"]);
+      expect(getAnalyticsSummary(scope).totalStudents).toBe(1);
+    });
+
+    it.each([null, "", "abc", "9999", "1.5", "-1"])(
+      "shows an admin every course when the filter is %s",
+      (value) => {
+        const admin = createUser(schema.UserRole.Admin);
+
+        expect(resolveInstructorFilter(admin.id, true, value)).toBeNull();
+      }
+    );
+
+    it("never lets an instructor see another instructor's courses", () => {
+      const other = createUser(schema.UserRole.Instructor);
+      createCourse("Theirs", other.id);
+
+      for (const value of [String(other.id), "", null, "abc"]) {
+        const scope = resolveInstructorFilter(base.instructor.id, false, value);
+        expect(titles(scope)).toEqual(["Test Course"]);
+      }
     });
   });
 });

@@ -29,6 +29,7 @@ import {
   purchases,
   quizAttempts,
   quizzes,
+  users,
 } from "~/db/schema";
 import { getUnansweredQuestions } from "./commentService";
 import { getPeriodStart, type AnalyticsPeriod } from "~/lib/analytics-period";
@@ -489,11 +490,41 @@ function getStudents(courseIds: number[], period: AnalyticsPeriod) {
     .all();
 }
 
+/** Instructors with at least one visible course, by name. */
+export function getAnalyticsInstructors() {
+  const ids = db
+    .select({ id: courses.instructorId })
+    .from(courses)
+    .where(isVisible())
+    .all()
+    .map((course) => course.id);
+
+  return db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(inArray(users.id, ids))
+    .orderBy(asc(users.name), asc(users.id))
+    .all();
+}
+
 /**
- * Published and archived courses, plus drafts that have an enrollment or a
- * purchase. Pass null for instructorId to span every course (admins).
+ * Whose courses to show, from the URL's instructor filter. Instructors always
+ * get their own. Admins get the chosen instructor, or null for everyone.
  */
-function getVisibleCourses(instructorId: number | null) {
+export function resolveInstructorFilter(
+  userId: number,
+  isAdmin: boolean,
+  filter: string | null
+): number | null {
+  if (!isAdmin) return userId;
+  return (
+    getAnalyticsInstructors().find(({ id }) => String(id) === filter)?.id ??
+    null
+  );
+}
+
+/** Published and archived courses, plus drafts with an enrollment or purchase. */
+function isVisible() {
   const hasEnrollment = exists(
     db
       .select({ id: enrollments.id })
@@ -507,6 +538,11 @@ function getVisibleCourses(instructorId: number | null) {
       .where(eq(purchases.courseId, courses.id))
   );
 
+  return or(ne(courses.status, CourseStatus.Draft), hasEnrollment, hasPurchase);
+}
+
+/** Pass null for instructorId to span every course (admins). */
+function getVisibleCourses(instructorId: number | null) {
   return db
     .select({ id: courses.id, title: courses.title, status: courses.status })
     .from(courses)
@@ -515,7 +551,7 @@ function getVisibleCourses(instructorId: number | null) {
         instructorId === null
           ? undefined
           : eq(courses.instructorId, instructorId),
-        or(ne(courses.status, CourseStatus.Draft), hasEnrollment, hasPurchase)
+        isVisible()
       )
     )
     .all();

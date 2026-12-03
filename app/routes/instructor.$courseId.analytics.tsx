@@ -1,4 +1,4 @@
-import { Link, data, isRouteErrorResponse } from "react-router";
+import { Link, data, isRouteErrorResponse, useSearchParams } from "react-router";
 import type { Route } from "./+types/instructor.$courseId.analytics";
 import { requireCourseManager } from "~/lib/access.server";
 import { getCourseAnalytics } from "~/services/analyticsService";
@@ -60,6 +60,7 @@ function LessonCount({
 
 export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
   const { course, period } = loaderData;
+  const [searchParams] = useSearchParams();
   const students = `${course.studentCount} ${course.studentCount === 1 ? "student" : "students"}`;
 
   return (
@@ -68,7 +69,7 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
         <Link
           to={{
             pathname: "/instructor/analytics",
-            search: period === "all" ? "" : `?period=${period}`,
+            search: searchParams.toString(),
           }}
           className="hover:text-foreground"
         >
