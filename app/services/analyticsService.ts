@@ -8,6 +8,7 @@ import {
   exists,
   gte,
   inArray,
+  max,
   min,
   ne,
   or,
@@ -26,6 +27,8 @@ import {
   lessons,
   modules,
   purchases,
+  quizAttempts,
+  quizzes,
 } from "~/db/schema";
 import { getUnansweredQuestions } from "./commentService";
 import { getPeriodStart, type AnalyticsPeriod } from "~/lib/analytics-period";
@@ -125,6 +128,7 @@ export function getCourseAnalytics(
       .sort((a, b) => b.drop - a.drop)
       .slice(0, 3),
     lessons: courseLessons,
+    quizzes: getQuizResults(courseId, courseLessons, period),
   };
 }
 
@@ -208,6 +212,69 @@ function getUnansweredCounts(instructorId: number | null) {
     counts.set(courseId, (counts.get(courseId) ?? 0) + 1);
   }
   return counts;
+}
+
+/**
+ * Each quiz in course order, counting every selected student who tried it once:
+ * by their best score, and as passed if any attempt was recorded as passed.
+ */
+function getQuizResults(
+  courseId: number,
+  courseLessons: { id: number; title: string }[],
+  period: AnalyticsPeriod
+) {
+  const selected = selectStudents([courseId], period);
+  const courseQuizzes = db
+    .select({
+      id: quizzes.id,
+      title: quizzes.title,
+      lessonId: quizzes.lessonId,
+    })
+    .from(quizzes)
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(modules.courseId, courseId))
+    .orderBy(asc(quizzes.id))
+    .all();
+
+  const results = db
+    .select({
+      quizId: quizAttempts.quizId,
+      bestScore: max(quizAttempts.score).mapWith(Number),
+      hasPassed: max(quizAttempts.passed).mapWith(Boolean),
+    })
+    .from(quizAttempts)
+    .innerJoin(selected, eq(selected.userId, quizAttempts.userId))
+    .where(
+      inArray(
+        quizAttempts.quizId,
+        courseQuizzes.map((quiz) => quiz.id)
+      )
+    )
+    .groupBy(quizAttempts.quizId, quizAttempts.userId)
+    .all();
+
+  return courseLessons.flatMap((lesson) =>
+    courseQuizzes
+      .filter((quiz) => quiz.lessonId === lesson.id)
+      .map(({ id, title }) => {
+        const students = results.filter((result) => result.quizId === id);
+        const triedCount = students.length;
+        const passedCount = students.filter((s) => s.hasPassed).length;
+        const bestScores = students.reduce((total, s) => total + s.bestScore, 0);
+
+        return {
+          id,
+          title,
+          lessonTitle: lesson.title,
+          triedCount,
+          passedCount,
+          averageBestScore:
+            triedCount === 0 ? null : toPercent(bestScores, triedCount),
+          passRate: triedCount === 0 ? null : toPercent(passedCount, triedCount),
+        };
+      })
+  );
 }
 
 // With fewer students, one person can swing a percentage too far.

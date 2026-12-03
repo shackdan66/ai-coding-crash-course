@@ -248,6 +248,66 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
           </CardContent>
         </Card>
       )}
+
+      {course.quizzes.length > 0 && (
+        <section className="mt-6">
+          <h2 className="mb-3 text-xl font-semibold">Quizzes</h2>
+          <Card className="py-0">
+            <CardContent className="overflow-x-auto px-0">
+              <table className="w-full text-left">
+                <thead className="border-b text-sm text-muted-foreground">
+                  <tr>
+                    <th scope="col" className="px-4 py-3 font-medium">
+                      Quiz
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-medium">
+                      Students who tried it
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-medium">
+                      Average best score
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-medium">
+                      Pass rate
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {course.quizzes.map((quiz) => (
+                    <tr key={quiz.id} className="border-b last:border-0">
+                      <td className="px-4 py-3">
+                        <div className="font-medium">{quiz.title}</div>
+                        <div className="text-sm text-muted-foreground">
+                          {quiz.lessonTitle}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {quiz.triedCount === 0 ? "—" : quiz.triedCount}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {quiz.averageBestScore === null
+                          ? "—"
+                          : `${quiz.averageBestScore}%`}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {quiz.passRate === null ? (
+                          "—"
+                        ) : (
+                          <>
+                            {quiz.passRate}%{" "}
+                            <span className="text-sm text-muted-foreground">
+                              ({quiz.passedCount} of {quiz.triedCount})
+                            </span>
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </CardContent>
+          </Card>
+        </section>
+      )}
     </div>
   );
 }

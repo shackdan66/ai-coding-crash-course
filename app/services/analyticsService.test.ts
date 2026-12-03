@@ -895,4 +895,120 @@ describe("analyticsService", () => {
       expect(getCourseAnalytics(base.course.id, "30d")?.unansweredCount).toBe(1);
     });
   });
+
+  describe("quiz results", () => {
+    function createQuiz(lessonId: number, title = "Quiz") {
+      return testDb
+        .insert(schema.quizzes)
+        .values({ lessonId, title, passingScore: 0.7 })
+        .returning()
+        .get();
+    }
+
+    function attempt(
+      userId: number,
+      quizId: number,
+      score: number,
+      passed: boolean
+    ) {
+      testDb
+        .insert(schema.quizAttempts)
+        .values({ userId, quizId, score, passed })
+        .run();
+    }
+
+    function quizRows(period: "30d" | "all" = "all") {
+      return getCourseAnalytics(base.course.id, period)!.quizzes;
+    }
+
+    it("averages each student's best score", () => {
+      const quiz = createQuiz(createLessons(base.course.id, 1)[0].id);
+      const friend = createUser();
+      enroll(base.user.id, base.course.id);
+      enroll(friend.id, base.course.id);
+      attempt(base.user.id, quiz.id, 0.2, false);
+      attempt(base.user.id, quiz.id, 1, true);
+      attempt(base.user.id, quiz.id, 0.4, false);
+      attempt(friend.id, quiz.id, 0.5, false);
+
+      // Best scores are 100% and 50%.
+      expect(quizRows()).toMatchObject([
+        { title: "Quiz", triedCount: 2, averageBestScore: 75 },
+      ]);
+    });
+
+    it("counts a student as passed if any attempt passed", () => {
+      const quiz = createQuiz(createLessons(base.course.id, 1)[0].id);
+      const users = [createUser(), createUser(), createUser()];
+      for (const user of users) enroll(user.id, base.course.id);
+      attempt(users[0].id, quiz.id, 0.8, true);
+      attempt(users[0].id, quiz.id, 0.1, false);
+      attempt(users[1].id, quiz.id, 0.3, false);
+
+      // The third student never tried it.
+      expect(quizRows()).toMatchObject([
+        { triedCount: 2, passedCount: 1, passRate: 50 },
+      ]);
+    });
+
+    it("uses the recorded result rather than the score", () => {
+      const quiz = createQuiz(createLessons(base.course.id, 1)[0].id);
+      enroll(base.user.id, base.course.id);
+      attempt(base.user.id, quiz.id, 0.7, false);
+
+      expect(quizRows()).toMatchObject([
+        { averageBestScore: 70, passedCount: 0, passRate: 0 },
+      ]);
+    });
+
+    it("ignores the owner and people who aren't enrolled", () => {
+      const quiz = createQuiz(createLessons(base.course.id, 1)[0].id);
+      enroll(base.instructor.id, base.course.id);
+      attempt(base.instructor.id, quiz.id, 1, true);
+      attempt(createUser().id, quiz.id, 1, true);
+
+      expect(quizRows()).toMatchObject([{ triedCount: 0 }]);
+    });
+
+    it("counts a student once when the enrollment is duplicated", () => {
+      const quiz = createQuiz(createLessons(base.course.id, 1)[0].id);
+      enroll(base.user.id, base.course.id);
+      enroll(base.user.id, base.course.id);
+      attempt(base.user.id, quiz.id, 1, true);
+
+      expect(quizRows()).toMatchObject([{ triedCount: 1, passedCount: 1 }]);
+    });
+
+    it("has no values for a quiz nobody tried", () => {
+      createQuiz(createLessons(base.course.id, 1)[0].id);
+
+      expect(quizRows()).toMatchObject([
+        { triedCount: 0, averageBestScore: null, passRate: null },
+      ]);
+    });
+
+    it("uses only students who enrolled in the period", () => {
+      const quiz = createQuiz(createLessons(base.course.id, 1)[0].id);
+      const older = createUser();
+      enroll(older.id, base.course.id, "2020-01-01T00:00:00.000Z");
+      attempt(older.id, quiz.id, 0, false);
+      enroll(base.user.id, base.course.id);
+      attempt(base.user.id, quiz.id, 1, true);
+
+      expect(quizRows("30d")).toMatchObject([{ triedCount: 1, passRate: 100 }]);
+      expect(quizRows("all")).toMatchObject([{ triedCount: 2, passRate: 50 }]);
+    });
+
+    it("lists this course's quizzes in course order", () => {
+      const [first, second] = createLessons(base.course.id, 2);
+      createQuiz(second.id, "Later quiz");
+      createQuiz(first.id, "Earlier quiz");
+      createQuiz(createLessons(createCourse("Second").id, 1)[0].id, "Elsewhere");
+
+      expect(quizRows().map((q) => [q.title, q.lessonTitle])).toEqual([
+        ["Earlier quiz", "Lesson 1"],
+        ["Later quiz", "Lesson 2"],
+      ]);
+    });
+  });
 });
