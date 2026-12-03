@@ -42,7 +42,8 @@ export function AnalyticsPeriodPicker({
       </nav>
       <p className="mt-2 text-sm text-muted-foreground">
         Learning results cover students who enrolled in this period, including
-        everything they have done since.
+        everything they have done since. Sales and team seats use the purchase
+        date and count the amounts paid, before any fees.
       </p>
     </div>
   );

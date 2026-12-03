@@ -5,10 +5,12 @@ import { getAnalyticsSummary } from "~/services/analyticsService";
 import { AnalyticsPeriodPicker } from "~/components/analytics-period-picker";
 import { parseAnalyticsPeriod, type AnalyticsPeriod } from "~/lib/analytics-period";
 import { CourseStatusBadge } from "~/components/course-status-badge";
+import { StatCard } from "~/components/stat-card";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { AlertTriangle, BarChart3 } from "lucide-react";
+import { formatMoney } from "~/lib/utils";
 
 export function meta() {
   return [{ title: "Analytics — Cadence" }];
@@ -87,6 +89,9 @@ function CourseRow({
         )}
       </td>
       <td className="px-4 py-3 tabular-nums">
+        {formatMoney(course.salesTotal)}
+      </td>
+      <td className="px-4 py-3 tabular-nums">
         {course.weakLessonCount ?? "—"}
       </td>
     </tr>
@@ -96,7 +101,15 @@ function CourseRow({
 export default function InstructorAnalytics({
   loaderData,
 }: Route.ComponentProps) {
-  const { courses, totalStudents, isAdmin, period } = loaderData;
+  const {
+    courses,
+    totalStudents,
+    salesTotal,
+    purchaseCount,
+    seatCount,
+    isAdmin,
+    period,
+  } = loaderData;
 
   return (
     <div className="mx-auto max-w-7xl p-6 lg:p-8">
@@ -135,17 +148,16 @@ export default function InstructorAnalytics({
         <>
           <AnalyticsPeriodPicker period={period} />
 
-          <Card className="mb-6 max-w-xs">
-            <CardContent>
-              <p className="text-sm text-muted-foreground">Total students</p>
-              <p className="mt-1 text-3xl font-bold tabular-nums">
-                {totalStudents}
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Each student is counted once.
-              </p>
-            </CardContent>
-          </Card>
+          <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard
+              label="Total students"
+              value={totalStudents}
+              note="Each student is counted once."
+            />
+            <StatCard label="Total sales" value={formatMoney(salesTotal)} />
+            <StatCard label="Purchases" value={purchaseCount} />
+            <StatCard label="Team seats sold" value={seatCount} />
+          </div>
 
           <Card className="py-0">
             <CardContent className="overflow-x-auto px-0">
@@ -163,6 +175,9 @@ export default function InstructorAnalytics({
                     </th>
                     <th scope="col" className="px-4 py-3 font-medium">
                       Average progress
+                    </th>
+                    <th scope="col" className="px-4 py-3 font-medium">
+                      Sales
                     </th>
                     <th scope="col" className="px-4 py-3 font-medium">
                       Weak lessons

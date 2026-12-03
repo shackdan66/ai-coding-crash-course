@@ -5,10 +5,12 @@ import { getCourseAnalytics } from "~/services/analyticsService";
 import { AnalyticsPeriodPicker } from "~/components/analytics-period-picker";
 import { parseAnalyticsPeriod } from "~/lib/analytics-period";
 import { CourseStatusBadge } from "~/components/course-status-badge";
+import { StatCard } from "~/components/stat-card";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { AlertTriangle, BookOpen } from "lucide-react";
+import { formatMoney } from "~/lib/utils";
 
 export function meta({ loaderData }: Route.MetaArgs) {
   const title = loaderData?.course?.title ?? "Course";
@@ -25,26 +27,6 @@ export async function loader({ params, request, url }: Route.LoaderArgs) {
   }
 
   return { course, period };
-}
-
-function StatCard({
-  label,
-  value,
-  note,
-}: {
-  label: string;
-  value: string | number;
-  note?: string;
-}) {
-  return (
-    <Card>
-      <CardContent>
-        <p className="text-sm text-muted-foreground">{label}</p>
-        <p className="mt-1 text-3xl font-bold tabular-nums">{value}</p>
-        {note && <p className="mt-1 text-sm text-muted-foreground">{note}</p>}
-      </CardContent>
-    </Card>
-  );
 }
 
 function LessonCount({
@@ -136,6 +118,13 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
           }
           note={course.averageProgress === null ? undefined : `Across ${students}`}
         />
+      </div>
+
+      <h2 className="mb-3 text-xl font-semibold">Sales</h2>
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <StatCard label="Total sales" value={formatMoney(course.salesTotal)} />
+        <StatCard label="Purchases" value={course.purchaseCount} />
+        <StatCard label="Team seats sold" value={course.seatCount} />
       </div>
 
       {course.lessons.length > 0 && course.studentCount > 0 && (

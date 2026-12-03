@@ -138,6 +138,9 @@ describe("analyticsService", () => {
 
       expect(getAnalyticsSummary(other.id)).toEqual({
         totalStudents: 0,
+        salesTotal: 0,
+        purchaseCount: 0,
+        seatCount: 0,
         courses: [],
       });
     });
@@ -662,6 +665,119 @@ describe("analyticsService", () => {
       expect(
         getAnalyticsSummary(base.instructor.id, "30d").courses[0].weakLessonCount
       ).toBeNull();
+    });
+  });
+
+  describe("sales", () => {
+    function buy(amountPaid: number, createdAt?: string, courseId = base.course.id) {
+      return testDb
+        .insert(schema.purchases)
+        .values({ userId: base.user.id, courseId, amountPaid, createdAt })
+        .returning()
+        .get();
+    }
+
+    function buySeats(amountPaid: number, seats: number, createdAt?: string) {
+      const purchase = buy(amountPaid, createdAt);
+      const team = testDb.insert(schema.teams).values({}).returning().get();
+      for (let i = 0; i < seats; i++) {
+        nextId++;
+        testDb
+          .insert(schema.coupons)
+          .values({
+            teamId: team.id,
+            courseId: base.course.id,
+            purchaseId: purchase.id,
+            code: `CODE-${nextId}`,
+          })
+          .run();
+      }
+    }
+
+    it("adds up the amounts paid", () => {
+      buy(4999);
+      buy(2500);
+
+      expect(firstCourse()).toMatchObject({
+        salesTotal: 7499,
+        purchaseCount: 2,
+        seatCount: 0,
+      });
+    });
+
+    it("counts a team purchase once, with its seats kept separate", () => {
+      buySeats(25000, 5);
+      buy(5000);
+
+      expect(firstCourse()).toMatchObject({
+        salesTotal: 30000,
+        purchaseCount: 2,
+        seatCount: 5,
+        studentCount: 0,
+      });
+    });
+
+    it("shows zero when nothing was bought", () => {
+      expect(firstCourse()).toMatchObject({
+        salesTotal: 0,
+        purchaseCount: 0,
+        seatCount: 0,
+      });
+    });
+
+    it("counts a free purchase without adding to sales", () => {
+      buy(0);
+
+      expect(firstCourse()).toMatchObject({ salesTotal: 0, purchaseCount: 1 });
+    });
+
+    it("gives the same numbers on the detail page", () => {
+      buySeats(10000, 2);
+
+      expect(getCourseAnalytics(base.course.id)).toMatchObject({
+        salesTotal: 10000,
+        purchaseCount: 1,
+        seatCount: 2,
+      });
+    });
+
+    it("totals every visible course and no others", () => {
+      const other = createUser(schema.UserRole.Instructor);
+      buy(1000);
+      buy(2000, undefined, createCourse("Second").id);
+      buy(9000, undefined, createCourse("Theirs", other.id).id);
+      buySeats(3000, 3);
+
+      expect(getAnalyticsSummary(base.instructor.id)).toMatchObject({
+        salesTotal: 6000,
+        purchaseCount: 3,
+        seatCount: 3,
+      });
+      expect(getAnalyticsSummary(null).salesTotal).toBe(15000);
+    });
+
+    it("uses the purchase date, not the enrollment date", () => {
+      vi.useFakeTimers({ now: new Date("2026-06-30T12:00:00Z") });
+      try {
+        buy(100, "2026-05-31T12:00:00.000Z");
+        buy(200, "2026-05-31T11:59:59.000Z");
+        buySeats(400, 2, "2026-04-01T12:00:00.000Z");
+        buySeats(800, 3, "2026-04-01T11:59:59.000Z");
+        enroll(base.user.id, base.course.id, "2020-01-01T00:00:00.000Z");
+
+        const sales = (period: "30d" | "90d" | "all") => {
+          const { salesTotal, purchaseCount, seatCount } = getAnalyticsSummary(
+            base.instructor.id,
+            period
+          );
+          return [salesTotal, purchaseCount, seatCount];
+        };
+        expect(sales("30d")).toEqual([100, 1, 0]);
+        expect(sales("90d")).toEqual([700, 3, 2]);
+        expect(sales("all")).toEqual([1500, 4, 5]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

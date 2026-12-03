@@ -1,6 +1,7 @@
 import {
   and,
   asc,
+  count,
   countDistinct,
   eq,
   exists,
@@ -10,11 +11,13 @@ import {
   ne,
   or,
   sql,
+  sum,
 } from "drizzle-orm";
 import { db } from "~/db";
 import {
   CourseStatus,
   LessonProgressStatus,
+  coupons,
   courses,
   enrollments,
   lessonProgress,
@@ -28,7 +31,7 @@ import { getPeriodStart, type AnalyticsPeriod } from "~/lib/analytics-period";
 // Course performance as totals and averages, never named students.
 //
 // A period selects students by when they enrolled, then counts everything they
-// have done since.
+// have done since. Sales use the purchase date instead.
 // Uses positional parameters (project convention).
 
 /**
@@ -43,6 +46,7 @@ export function getAnalyticsSummary(
   const courseIds = visibleCourses.map((course) => course.id);
   const students = getStudents(courseIds, period);
   const lessonResults = getLessonResults(courseIds, students, period);
+  const sales = getSales(courseIds, period);
 
   const summaries = visibleCourses
     .map((course) => {
@@ -58,6 +62,7 @@ export function getAnalyticsSummary(
         ...course,
         ...progress,
         weakLessonCount: countWeakLessons(progress.studentCount, courseLessons),
+        ...(sales.get(course.id) ?? NO_SALES),
       };
     })
     .sort(
@@ -67,6 +72,9 @@ export function getAnalyticsSummary(
 
   return {
     totalStudents: new Set(students.map((s) => s.userId)).size,
+    salesTotal: summaries.reduce((total, c) => total + c.salesTotal, 0),
+    purchaseCount: summaries.reduce((total, c) => total + c.purchaseCount, 0),
+    seatCount: summaries.reduce((total, c) => total + c.seatCount, 0),
     courses: summaries,
   };
 }
@@ -94,12 +102,55 @@ export function getCourseAnalytics(
     ...course,
     ...summarizeProgress(students, courseLessons.length),
     weakLessonCount: countWeakLessons(students.length, courseLessons),
+    ...(getSales([courseId], period).get(courseId) ?? NO_SALES),
     biggestDrops: courseLessons
       .filter((lesson) => lesson.isWeak)
       .sort((a, b) => b.drop - a.drop)
       .slice(0, 3),
     lessons: courseLessons,
   };
+}
+
+const NO_SALES = { salesTotal: 0, purchaseCount: 0, seatCount: 0 };
+
+/**
+ * Amounts paid (in cents), purchases, and team seats sold, by course. A team
+ * purchase is one purchase; its seats are the coupons created for it. Seats are
+ * counted separately so they don't multiply the amounts paid.
+ */
+function getSales(courseIds: number[], period: AnalyticsPeriod) {
+  const start = getPeriodStart(period);
+  const inPeriod = and(
+    inArray(purchases.courseId, courseIds),
+    start === null ? undefined : gte(purchases.createdAt, start)
+  );
+
+  const totals = db
+    .select({
+      courseId: purchases.courseId,
+      salesTotal: sum(purchases.amountPaid).mapWith(Number),
+      purchaseCount: count(),
+    })
+    .from(purchases)
+    .where(inPeriod)
+    .groupBy(purchases.courseId)
+    .all();
+
+  const seats = db
+    .select({ courseId: purchases.courseId, seatCount: count() })
+    .from(coupons)
+    .innerJoin(purchases, eq(coupons.purchaseId, purchases.id))
+    .where(inPeriod)
+    .groupBy(purchases.courseId)
+    .all();
+  const seatCounts = new Map(seats.map((row) => [row.courseId, row.seatCount]));
+
+  return new Map(
+    totals.map(({ courseId, salesTotal, purchaseCount }) => [
+      courseId,
+      { salesTotal, purchaseCount, seatCount: seatCounts.get(courseId) ?? 0 },
+    ])
+  );
 }
 
 // With fewer students, one person can swing a percentage too far.
