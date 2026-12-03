@@ -1,10 +1,12 @@
 import Database from "better-sqlite3";
-import { eq } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/better-sqlite3";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import path from "path";
 import { fileURLToPath } from "url";
 import * as schema from "../app/db/schema";
+import { calculatePppPrice } from "../app/lib/ppp";
 import {
   UserRole,
   CourseStatus,
@@ -73,7 +75,7 @@ async function seed() {
   console.log("Tables created.");
 
   // ─── Users ───
-  // 1 admin, 2 instructors, 5 students
+  // 1 admin, 2 instructors, 6 students. The analytics section adds 20 more.
 
   const [admin] = db
     .insert(schema.users)
@@ -82,7 +84,7 @@ async function seed() {
       email: "alex.rivera@ralph.dev",
       role: UserRole.Admin,
       avatarUrl: "https://api.dicebear.com/9.x/avataaars/svg?seed=alex",
-      createdAt: daysAgo(120),
+      createdAt: daysAgo(230),
     })
     .returning()
     .all();
@@ -95,7 +97,7 @@ async function seed() {
       role: UserRole.Instructor,
       avatarUrl: "https://api.dicebear.com/9.x/avataaars/svg?seed=sarah",
       bio: "Senior TypeScript engineer with 10 years of experience building large-scale web applications. Previously at Stripe and Vercel. Passionate about type safety and developer tooling.",
-      createdAt: daysAgo(100),
+      createdAt: daysAgo(220),
     })
     .returning()
     .all();
@@ -233,7 +235,7 @@ By the end of this course, you'll understand why TypeScript has become the defau
       status: CourseStatus.Published,
       coverImageUrl: "/images/course-typescript.svg",
       price: 4999,
-      createdAt: daysAgo(90),
+      createdAt: daysAgo(200),
       updatedAt: daysAgo(10),
     })
     .returning()
@@ -614,7 +616,7 @@ Practice by converting an existing JavaScript project to TypeScript. Start with 
         courseId: course1.id,
         title: modData.title,
         position: mi + 1,
-        createdAt: daysAgo(90 - mi),
+        createdAt: daysAgo(200 - mi),
       })
       .returning()
       .all();
@@ -633,7 +635,7 @@ Practice by converting an existing JavaScript project to TypeScript. Start with 
             null,
           position: li + 1,
           durationMinutes: lessonData.duration,
-          createdAt: daysAgo(90 - mi),
+          createdAt: daysAgo(200 - mi),
         })
         .returning()
         .all();
@@ -1407,7 +1409,7 @@ You've completed the Building REST APIs course. You now have the skills to build
 
   // ─── Course Ratings ───
   // Star ratings from enrolled students only. Not everyone rates.
-  // Course 1 averages 4.3 (4 ratings), course 2 averages 4.5 (2 ratings).
+  // More course 1 ratings are added in the analytics section below.
 
   db.insert(schema.courseRatings)
     .values([
@@ -1913,18 +1915,232 @@ You've completed the Building REST APIs course. You now have the skills to build
     `Created 1 team with Bossy McBossface as admin, 1 team purchase, and ${seededCoupons.length} coupons (2 redeemed, 3 available).`
   );
 
+  // ─── Analytics: large course ───
+  // 20 more students in course 1, for 24 in total. Each finishes the first
+  // `completed` lessons, then stops. Completion falls by at least 20 points at
+  // lessons 4, 9, and 15 because five or more students stop just before each.
+  // Enrollments span the last 30 days, 30-90 days, and more than 90 days ago.
+
+  const largeCourseStudents = [
+    { name: "Ava Brooks", enrolled: 150, completed: 3, country: "US" },
+    { name: "Noah Patel", enrolled: 142, completed: 8, country: "IN" },
+    { name: "Mia Kowalski", enrolled: 135, completed: 14, country: "PL" },
+    { name: "Ethan Reed", enrolled: 128, completed: 19, country: "GB" },
+    { name: "Isla Novak", enrolled: 120, completed: 3, country: "CZ" },
+    { name: "Lucas Silva", enrolled: 112, completed: 8, country: "BR" },
+    { name: "Grace Okafor", enrolled: 104, completed: 14, country: "NG" },
+    { name: "Henry Clark", enrolled: 97, completed: 19, country: "US" },
+    { name: "Chloe Martin", enrolled: 82, completed: 3, country: "FR" },
+    { name: "Daniel Kim", enrolled: 76, completed: 8, country: "CA" },
+    { name: "Zoe Fischer", enrolled: 70, completed: 14, country: "DE" },
+    { name: "Owen Hughes", enrolled: 64, completed: 16, country: "GB" },
+    { name: "Nina Larsson", enrolled: 58, completed: 3, country: "SE" },
+    { name: "Mateo Garcia", enrolled: 52, completed: 8, country: "MX" },
+    { name: "Ruby Evans", enrolled: 46, completed: 14, country: "AU" },
+    { name: "Yuki Tanaka", enrolled: 40, completed: 19, country: "JP" },
+    { name: "Leo Moreau", enrolled: 26, completed: 3, country: "FR" },
+    { name: "Hannah Berg", enrolled: 22, completed: 8, country: "NO" },
+    { name: "Samir Khan", enrolled: 18, completed: 14, country: "PK" },
+    { name: "Ella Wright", enrolled: 4, completed: 0, country: "US" },
+  ];
+
+  const newStudents = largeCourseStudents.map((data, i) => {
+    const [student] = db
+      .insert(schema.users)
+      .values({
+        name: data.name,
+        email: `${data.name.toLowerCase().replace(" ", ".")}@student.dev`,
+        role: UserRole.Student,
+        avatarUrl: `https://api.dicebear.com/9.x/avataaars/svg?seed=${slugify(data.name)}`,
+        createdAt: daysAgo(data.enrolled + 1),
+      })
+      .returning()
+      .all();
+
+    db.insert(schema.enrollments)
+      .values({
+        userId: student.id,
+        courseId: course1.id,
+        enrolledAt: daysAgo(data.enrolled),
+      })
+      .run();
+    db.insert(schema.purchases)
+      .values({
+        userId: student.id,
+        courseId: course1.id,
+        amountPaid: calculatePppPrice(course1.price, data.country),
+        country: data.country,
+        createdAt: daysAgo(data.enrolled),
+      })
+      .run();
+
+    // Spread completions between enrolling and today.
+    const lessonDay = (lessonIndex: number) =>
+      Math.floor(
+        data.enrolled * (1 - (lessonIndex + 1) / (data.completed + 2))
+      );
+    for (let li = 0; li < data.completed; li++) {
+      markComplete(student.id, course1LessonIds[li], lessonDay(li));
+    }
+    // Some students open the next lesson but never finish it.
+    if (data.completed < course1LessonIds.length && i % 2 === 0) {
+      markInProgress(student.id, course1LessonIds[data.completed]);
+    }
+
+    // Quizzes sit on lessons 3 and 8. Every third student fails quiz 1, and
+    // half of those pass on a retake.
+    if (data.completed >= 3) {
+      const day = lessonDay(2);
+      if (i % 3 === 0) {
+        recordQuizAttempt(student.id, quiz1.id, quiz1OptionIds, [0], day);
+        if (i % 6 === 0) {
+          recordQuizAttempt(
+            student.id,
+            quiz1.id,
+            quiz1OptionIds,
+            [0, 1, 2],
+            Math.max(day - 1, 0)
+          );
+        }
+      } else {
+        recordQuizAttempt(student.id, quiz1.id, quiz1OptionIds, [0, 1, 2], day);
+      }
+    }
+    if (data.completed >= 8) {
+      recordQuizAttempt(
+        student.id,
+        quiz2.id,
+        quiz2OptionIds,
+        i % 4 === 1 ? [0] : [0, 1],
+        lessonDay(7)
+      );
+    }
+
+    if (i % 2 === 1 && data.completed > 0) {
+      const ratedAt = daysAgo(lessonDay(data.completed - 1));
+      db.insert(schema.courseRatings)
+        .values({
+          userId: student.id,
+          courseId: course1.id,
+          rating: data.completed >= 14 ? 5 : data.completed >= 8 ? 4 : 3,
+          createdAt: ratedAt,
+          updatedAt: ratedAt,
+        })
+        .run();
+    }
+
+    return student;
+  });
+
+  // ─── Analytics: archived course ───
+  // Gives Sarah a second course. Its students also take course 1, so combined
+  // student totals must count them once.
+
+  const [course3] = db
+    .insert(schema.courses)
+    .values({
+      title: "JavaScript Fundamentals",
+      slug: "javascript-fundamentals",
+      description:
+        "Learn the JavaScript basics you need before moving on to TypeScript.",
+      salesCopy:
+        "## Start with JavaScript\n\nLearn values, functions, and arrays through short, practical lessons.",
+      instructorId: instructor1.id,
+      categoryId: catBySlug["programming"].id,
+      status: CourseStatus.Archived,
+      coverImageUrl: "/images/course-typescript.svg",
+      price: 2999,
+      createdAt: daysAgo(210),
+      updatedAt: daysAgo(60),
+    })
+    .returning()
+    .all();
+
+  const c3Modules = [
+    { title: "The Basics", lessons: ["Values and Variables", "Functions"] },
+    { title: "Working with Data", lessons: ["Arrays", "Objects"] },
+  ];
+  const course3LessonIds: number[] = [];
+
+  for (let mi = 0; mi < c3Modules.length; mi++) {
+    const [mod] = db
+      .insert(schema.modules)
+      .values({
+        courseId: course3.id,
+        title: c3Modules[mi].title,
+        position: mi + 1,
+        createdAt: daysAgo(210),
+      })
+      .returning()
+      .all();
+
+    for (let li = 0; li < c3Modules[mi].lessons.length; li++) {
+      const title = c3Modules[mi].lessons[li];
+      const [lesson] = db
+        .insert(schema.lessons)
+        .values({
+          moduleId: mod.id,
+          title,
+          content: `## ${title}\n\nA short introduction to ${title.toLowerCase()} in JavaScript.`,
+          position: li + 1,
+          durationMinutes: 10,
+          createdAt: daysAgo(210),
+        })
+        .returning()
+        .all();
+      course3LessonIds.push(lesson.id);
+    }
+  }
+
+  for (const [i, completed] of [4, 2, 1].entries()) {
+    const student = newStudents[i];
+    const enrolled = largeCourseStudents[i].enrolled - 10;
+    db.insert(schema.enrollments)
+      .values({
+        userId: student.id,
+        courseId: course3.id,
+        enrolledAt: daysAgo(enrolled),
+      })
+      .run();
+    db.insert(schema.purchases)
+      .values({
+        userId: student.id,
+        courseId: course3.id,
+        amountPaid: calculatePppPrice(
+          course3.price,
+          largeCourseStudents[i].country
+        ),
+        country: largeCourseStudents[i].country,
+        createdAt: daysAgo(enrolled),
+      })
+      .run();
+    for (let li = 0; li < completed; li++) {
+      markComplete(student.id, course3LessonIds[li], enrolled - 2 - li);
+    }
+  }
+
+  console.log("Created analytics data: 20 students and 1 archived course.");
+
+  // ─── Summary ───
+
+  const total = (table: SQLiteTable) =>
+    db.select({ n: count() }).from(table).get()!.n;
+
   console.log("\n✓ Seed complete!");
-  console.log("  Users: 9 (1 admin, 2 instructors, 6 students)");
-  console.log("  Categories: 5");
+  console.log(`  Users: ${total(schema.users)}`);
+  console.log(`  Categories: ${total(schema.categories)}`);
   console.log(
-    `  Courses: 2 (${course1LessonIds.length} + ${course2LessonIds.length} lessons)`
+    `  Courses: ${total(schema.courses)} (${course1LessonIds.length} + ${course2LessonIds.length} + ${course3LessonIds.length} lessons)`
   );
-  console.log("  Quizzes: 3");
-  console.log("  Enrollments: 7");
-  console.log("  Course ratings: 6");
-  console.log("  Lesson comments: 15 (4 questions awaiting an answer)");
-  console.log("  Purchases: 6 (5 individual + 1 team)");
-  console.log("  Teams: 1 (with 5 coupons)");
+  console.log(`  Quizzes: ${total(schema.quizzes)}`);
+  console.log(`  Quiz attempts: ${total(schema.quizAttempts)}`);
+  console.log(`  Enrollments: ${total(schema.enrollments)}`);
+  console.log(`  Course ratings: ${total(schema.courseRatings)}`);
+  console.log(`  Lesson comments: ${total(schema.comments)}`);
+  console.log(`  Purchases: ${total(schema.purchases)}`);
+  console.log(
+    `  Teams: ${total(schema.teams)} (with ${total(schema.coupons)} coupons)`
+  );
 }
 
 seed().catch(console.error);
