@@ -441,6 +441,12 @@ const OPENCODE_NOTE =
   "no base URL of its own for this provider, so the bundled SDK falls back to " +
   "reading the variable. The config file below is the durable way to do it.";
 
+const OPENCODE_MODEL_NOTE =
+  "If you set OpenCode up before, check the model names in your config. " +
+  "OpenCode refreshes its model list from the internet, and a model that has " +
+  "dropped off that list fails with \"Model not found\" (the CLI may only say " +
+  "\"Unexpected server error\"). Use the names in the config below.";
+
 /**
  * Read a Vertex AI region as the student typed it: trimmed and lower-cased,
  * with an empty answer meaning "global". Undefined when it cannot be a host
@@ -688,8 +694,8 @@ const AGENTS: AgentEntry[] = [
             body: [
               "{",
               '  "$schema": "https://opencode.ai/config.json",',
-              '  "model": "anthropic/claude-sonnet-4-5",',
-              '  "small_model": "anthropic/claude-sonnet-4-5",',
+              '  "model": "anthropic/claude-sonnet-5-5",',
+              '  "small_model": "anthropic/claude-sonnet-5-5",',
               '  "provider": {',
               '    "anthropic": {',
               '      "options": {',
@@ -704,6 +710,7 @@ const AGENTS: AgentEntry[] = [
         ],
         notes: [
           OPENCODE_NOTE,
+          OPENCODE_MODEL_NOTE,
           "OpenCode never counts tokens. Instead it makes a second call with its " +
             "small model to title the thread, so one turn writes exactly two captures.",
         ],
@@ -727,8 +734,8 @@ const AGENTS: AgentEntry[] = [
             body: [
               "{",
               '  "$schema": "https://opencode.ai/config.json",',
-              '  "model": "openai/gpt-5.1",',
-              '  "small_model": "openai/gpt-5.1",',
+              '  "model": "openai/gpt-6-sol",',
+              '  "small_model": "openai/gpt-6-sol",',
               '  "provider": {',
               '    "openai": {',
               '      "options": {',
@@ -743,6 +750,7 @@ const AGENTS: AgentEntry[] = [
         ],
         notes: [
           OPENCODE_NOTE,
+          OPENCODE_MODEL_NOTE,
           "OpenCode uses a different system prompt for each provider. Run it once " +
             "against Anthropic and once against OpenAI and compare the two captures.",
         ],
