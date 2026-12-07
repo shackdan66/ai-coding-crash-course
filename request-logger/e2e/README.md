@@ -88,6 +88,11 @@ result on every machine, the OpenCode recipes set
 `OPENCODE_DISABLE_MODELS_FETCH`, so OpenCode uses the list built into the
 pinned version.
 
+A list OpenCode cached on an earlier run would still win over the built-in
+one. The recipes never see one, because the driver gives every run a new
+scratch `HOME` and XDG folders. Keep it that way, or set
+`OPENCODE_MODELS_PATH` as well.
+
 Students do download the newer list, so a separate check compares the models
 in the OpenCode setup text against it. CI runs it after the recipes:
 
