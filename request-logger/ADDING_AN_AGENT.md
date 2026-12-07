@@ -58,4 +58,4 @@ format yet), add a line to `NO_RECIPE` in `e2e/recipes/index.ts` saying so.
 - `npx vitest run request-logger` passing;
 - what was **not** verified: the real host, a sign-in route, Windows.
 
-CI runs both suites on every PR that touches `request-logger/`.
+CI runs both suites on every PR that touches `request-logger/`, plus `npm run request-logger:opencode-models`, which checks the OpenCode setup's models against OpenCode's online model list (it needs the network).

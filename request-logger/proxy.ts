@@ -400,6 +400,21 @@ export function trackBurst(
 /** Module-level on purpose: one guard for the whole process, the same as SETTINGS. */
 let burstState: BurstState | null = null;
 
+/**
+ * Write to a temp file beside `file`, then rename it into place, so a reader
+ * polling the folder sees the whole file or none of it, never an empty one.
+ */
+export function writeFileAtomic(file: string, data: string | Buffer): void {
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temp, data);
+    fs.renameSync(temp, file);
+  } catch (err) {
+    fs.rmSync(temp, { force: true });
+    throw err;
+  }
+}
+
 function writeCapture(c: Capture): void {
   const label = c.target.agentLabel;
 
@@ -451,15 +466,12 @@ function writeCapture(c: Capture): void {
     fs.mkdirSync(LOG_DIR, { recursive: true });
     // The raw file keeps the bytes exactly as they arrived, so the request can
     // still be replayed. Only the .md is decoded.
-    fs.writeFileSync(
-      path.join(LOG_DIR, `${c.base}.request.txt`),
-      c.requestBody
-    );
-    fs.writeFileSync(
+    writeFileAtomic(path.join(LOG_DIR, `${c.base}.request.txt`), c.requestBody);
+    writeFileAtomic(
       path.join(LOG_DIR, `${c.base}.response.txt`),
       c.responseRaw
     );
-    fs.writeFileSync(
+    writeFileAtomic(
       path.join(LOG_DIR, `${c.base}.md`),
       renderMarkdown({
         agent: label,

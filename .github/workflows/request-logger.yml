@@ -51,3 +51,8 @@ jobs:
           key: request-logger-e2e-tools-${{ runner.os }}-py${{ steps.python.outputs.python-version }}-${{ hashFiles('request-logger/e2e/recipes/**', 'request-logger/e2e/install.ts') }}
       # --strict: a recipe that cannot install here fails the job, not skips.
       - run: npm run request-logger:e2e -- --strict
+      # The OpenCode recipes use the pinned version's built-in model list, so
+      # check the setup's models against the list students download. Runs even
+      # when the recipes fail, so its message is never hidden.
+      - if: success() || failure()
+        run: npm run request-logger:opencode-models

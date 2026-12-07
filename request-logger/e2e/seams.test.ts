@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DUMMY_KEY, freePort, startProxy, type StartedProxy } from "./driver";
+import { DUMMY_KEY, startProxy, type StartedProxy } from "./driver";
 import {
   CANNED_REPLY,
   startFakeUpstream,
@@ -89,16 +89,14 @@ describe("the test-only overrides, through the real proxy", () => {
         path.join(os.tmpdir(), "request-logger-seams-")
       );
       upstream = await startFakeUpstream();
-      const port = await freePort();
       proxy = await startProxy({
         stateDir,
         upstream: upstream.origin,
-        port,
         choice: c.choice,
       });
       expect(proxy.banner).toContain("REQUEST_LOGGER_TEST_UPSTREAM is set");
 
-      const res = await fetch(`http://127.0.0.1:${port}${c.path}`, {
+      const res = await fetch(`http://127.0.0.1:${proxy.port}${c.path}`, {
         method: "POST",
         headers: { "content-type": "application/json", ...c.headers },
         body: JSON.stringify(c.body),

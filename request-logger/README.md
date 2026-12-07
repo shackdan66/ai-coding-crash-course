@@ -389,7 +389,9 @@ Be fair to the tool when you judge a failure.
   API-key routes, Mistral Vibe's fixed `api.mistral.ai` entry included (see
   `e2e/README.md`). It proves the routing, the suffix and the capture, not
   that the real host accepts the request. Vibe's browser sign-in has not
-  been driven.
+  been driven. The OpenCode runs use the model list built into the pinned
+  release; a separate CI step checks the setup's models against the list
+  OpenCode downloads (see `e2e/README.md`).
 - **A custom base URL is only as tested as the agent it is attached to.** The
   base URL and wire format mechanism itself is tested directly (see
   `agents.test.ts`); a specific third-party server behind it has not

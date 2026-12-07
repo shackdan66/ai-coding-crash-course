@@ -114,7 +114,7 @@ export function log(message: string): void {
   console.log(`[e2e] ${message}`);
 }
 
-export function freePort(): Promise<number> {
+function freePort(): Promise<number> {
   return new Promise((resolve) => {
     const probe = http.createServer().listen(0, () => {
       const { port } = probe.address() as AddressInfo;
@@ -135,22 +135,45 @@ function studentState(): string {
 
 export interface StartedProxy {
   proxy: ChildProcess;
+  /** The port the proxy is listening on, and the one its command points at. */
+  port: number;
   command: string;
   banner: string;
   stop(): void;
+}
+
+const PORT_ATTEMPTS = 5;
+
+export interface ProxyOptions {
+  stateDir: string;
+  upstream: string;
+  choice: AgentChoice;
 }
 
 /**
  * Start the real proxy.ts — the same file `npm run request-logger` runs —
  * with its state in `stateDir` and its upstream redirected to `upstream`.
  * Resolves once the banner has printed the command.
+ *
+ * freePort() can only find a port that was free a moment ago: another process
+ * (a parallel test run) can take it before the proxy binds. The proxy has to
+ * know its port up front, because the command it prints contains it, so a
+ * proxy that exits with EADDRINUSE is restarted on a fresh port instead.
  */
-export function startProxy(opts: {
-  stateDir: string;
-  upstream: string;
-  port: number;
-  choice: AgentChoice;
-}): Promise<StartedProxy> {
+export async function startProxy(opts: ProxyOptions): Promise<StartedProxy> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await startProxyOn({ ...opts, port: await freePort() });
+    } catch (err) {
+      const portTaken = (err as Error).message.includes("EADDRINUSE");
+      if (!portTaken || attempt === PORT_ATTEMPTS) throw err;
+    }
+  }
+}
+
+function startProxyOn(
+  opts: ProxyOptions & { port: number }
+): Promise<StartedProxy> {
   fs.mkdirSync(opts.stateDir, { recursive: true });
   saveChoice(path.join(opts.stateDir, ".agent-choice.json"), opts.choice);
 
@@ -187,10 +210,18 @@ export function startProxy(opts: {
       );
       if (match && plain.includes("Ctrl+C")) {
         clearTimeout(timer);
-        resolve({ proxy, command: match[1].trim(), banner: plain, stop });
+        resolve({
+          proxy,
+          port: opts.port,
+          command: match[1].trim(),
+          banner: plain,
+          stop,
+        });
       }
     });
-    proxy.on("exit", (code) => {
+    // "close", not "exit": "exit" can fire before stderr has drained, and
+    // startProxy needs the EADDRINUSE in the banner to know to retry.
+    proxy.on("close", (code) => {
       clearTimeout(timer);
       reject(new Error(`proxy exited ${code}:\n${banner}`));
     });
@@ -285,15 +316,14 @@ export async function runRecipe(
   const ctx: RunContext = { home, key: DUMMY_KEY };
 
   const upstream: FakeUpstream = await startFakeUpstream({ chat: recipe.chat });
-  const port = await freePort();
   let proxy: StartedProxy | undefined;
   try {
     proxy = await startProxy({
       stateDir,
       upstream: upstream.origin,
-      port,
       choice: recipe.choice,
     });
+    const port = proxy.port;
     log(`proxy on :${port} -> fake upstream ${upstream.origin}`);
     log(`wizard printed: ${proxy.command}`);
 

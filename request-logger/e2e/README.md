@@ -79,6 +79,29 @@ Every catalogue entry needs a recipe, or a line in `NO_RECIPE`
 (`recipes/index.ts`) saying why it cannot have one. `coverage.test.ts`
 enforces this in the unit suite.
 
+## OpenCode's model list
+
+OpenCode downloads a newer model list in the background and uses it when the
+download beats the run, which happens on slow machines such as CI. A model
+missing from that list then fails with "Model not found". To give the same
+result on every machine, the OpenCode recipes set
+`OPENCODE_DISABLE_MODELS_FETCH`, so OpenCode uses the list built into the
+pinned version.
+
+A list OpenCode cached on an earlier run would still win over the built-in
+one. The recipes never see one, because the driver gives every run a new
+scratch `HOME` and XDG folders. Keep it that way, or set
+`OPENCODE_MODELS_PATH` as well.
+
+Students do download the newer list, so a separate check compares the models
+in the OpenCode setup text against it. CI runs it after the recipes:
+
+```bash
+npm run request-logger:opencode-models
+```
+
+It names each model that is missing, or marked `deprecated` or `alpha`.
+
 ## As of this commit
 
 | Entry | Status |

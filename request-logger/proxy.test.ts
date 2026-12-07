@@ -1,5 +1,7 @@
+import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, afterEach } from "vitest";
 import { resolveChoice } from "./agents";
@@ -14,6 +16,7 @@ import {
   trackBurst,
   upstreamConnection,
   upstreamPathPrefix,
+  writeFileAtomic,
   type BurstState,
 } from "./proxy";
 
@@ -417,5 +420,40 @@ describe("upstreamConnection with the test-only upstream override", () => {
       port: 443,
       useHttps: true,
     });
+  });
+});
+
+describe("writeFileAtomic", () => {
+  // Capture files are read by other processes while the proxy runs (the e2e
+  // seams test polls for them). A plain writeFileSync creates the file empty
+  // and fills it a moment later, so a poll in between read '' (issue #15).
+  // Writing a temp file and renaming it means a reader sees all or nothing.
+  it("writes the whole file and leaves only that file behind", () => {
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "request-logger-atomic-")
+    );
+    try {
+      writeFileAtomic(path.join(dir, "capture.md"), "# hello\n");
+      expect(fs.readdirSync(dir)).toEqual(["capture.md"]);
+      expect(fs.readFileSync(path.join(dir, "capture.md"), "utf8")).toBe(
+        "# hello\n"
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("throws and leaves no temp file behind when the rename fails", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "request-logger-atomic-"));
+    try {
+      // A directory in the way: the temp write succeeds, the rename cannot.
+      fs.mkdirSync(path.join(dir, "capture.md"));
+      expect(() =>
+        writeFileAtomic(path.join(dir, "capture.md"), "# hello\n")
+      ).toThrow();
+      expect(fs.readdirSync(dir)).toEqual(["capture.md"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
