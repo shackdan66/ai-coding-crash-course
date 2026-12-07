@@ -12,6 +12,7 @@
     "start": "react-router-serve ./build/server/index.js",
     "request-logger": "tsx request-logger/proxy.ts",
     "request-logger:e2e": "tsx request-logger/e2e/run.ts",
+    "request-logger:opencode-models": "tsx request-logger/e2e/opencode-models.ts",
     "typecheck": "react-router typegen && tsc",
     "test": "vitest run",
     "test:watch": "vitest",
